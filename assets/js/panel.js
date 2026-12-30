@@ -61,7 +61,7 @@ function answer() {
     }
 }
 
-/** Philly in front of the frosted map, whenever he isn't on a flight. */
+/** Philly over the frosted map, whenever he isn't on a flight. */
 function drawIdle() {
     document.body.classList.toggle("idle", data.active === null);
     const next = nextRoster();

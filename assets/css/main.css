@@ -94,7 +94,7 @@ footer {
 
 /* ================
  * Not Flying
- * Kept plain: Philly standing in front of the frosted map. The details are in the panel.
+ * The original slate: Philly centred over the frosted map
  * ================ */
 #not_flying {
     position: absolute;
@@ -103,10 +103,10 @@ footer {
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 0 20px;
-    background: rgb(26 39 64 / 0.6);
-    -webkit-backdrop-filter: blur(12px) brightness(1.7);
-    backdrop-filter: blur(12px) brightness(1.7);
+    justify-content: center;
+    background: rgb(0 0 0 / 0.45);
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
     text-align: center;
     visibility: hidden;
     opacity: 0;
@@ -114,34 +114,21 @@ footer {
 }
 
 .idle #not_flying { visibility: visible; opacity: 1; }
-#not_flying h1 { margin-top: auto; font: 400 clamp(32px, 4.4vw, 56px)/1.15 var(--display); }
-#idle_next { margin-top: 8px; font-size: clamp(17px, 1.5vw, 20px); text-wrap: balance; }
+#not_flying img { height: 400px; max-height: 40%; margin-bottom: 20px; }
+#not_flying h1 { font: 700 45px/1.2 var(--display); }
 
-/* Fills what's left under the words, with his jacket on the bottom edge */
-#not_flying img {
-    flex: 0 1 min(400px, 54%);
-    min-height: 0;
-    max-width: 100%;
-    margin-top: auto;
-    object-fit: contain;
-    object-position: bottom;
+@media (max-width: 380px) {
+    #not_flying h1 { font-size: 36px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #not_flying { transition: none; }
 }
 
 /* He's already on the map, so the masthead is only the headline */
 .idle .masthead { border: 0; background: none; }
 .idle .masthead img, .idle .masthead h1 { display: none; }
 .idle .masthead > div { padding-bottom: 0; }
-
-@media (max-width: 860px) {
-    #not_flying { border-bottom: 8px solid; border-image: var(--stripes) 8; }
-    /* Clear of the stripes, and room for the Mapbox logo beside his shoulder */
-    .idle [class*="mapboxgl-ctrl-bottom"] { bottom: 8px; }
-    #not_flying img { max-width: calc(100vw - 184px); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    #not_flying { transition: none; }
-}
 
 /* ================
  * Masthead
