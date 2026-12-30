@@ -2,6 +2,8 @@
  * MAP_TOKEN is set by index.php.
  */
 
+const GAP_S = 180;              // longer than this between readings and the trail is dotted
+const GAP_NM = 5;               // same, between the airport and the first reading
 const MAX_GLIDE_S = 120;        // how long to keep the plane moving on its last known heading
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -41,8 +43,10 @@ function initialiseMap() {
         const layout = {"line-join": "round", "line-cap": "round"};
         // One hue, brighter with height, so climbs and descents show on the trail
         const byAltitude = ["interpolate", ["linear"], ["get", "altitude"], 0, "#9c4a10", 15000, "#ff7a1a", 38000, "#ffd2ab"];
-        ["route", "waypoints", "track", "track_tip"].forEach((id) => map.addSource(id, {type: "geojson", data: collection([])}));
-        map.addLayer({id: "route", type: "line", source: "route", layout, paint: {"line-color": "#a9b4c8", "line-width": 2, "line-dasharray": [1, 3]}});
+        const dotted = {"line-color": "#a9b4c8", "line-width": 2, "line-dasharray": [1, 3]};
+        ["route", "gaps", "waypoints", "track", "track_tip"].forEach((id) => map.addSource(id, {type: "geojson", data: collection([])}));
+        map.addLayer({id: "route", type: "line", source: "route", layout, paint: dotted});
+        map.addLayer({id: "gaps", type: "line", source: "gaps", layout, paint: dotted});
         map.addLayer({id: "track", type: "line", source: "track", layout, paint: {"line-color": byAltitude, "line-width": 3}});
         map.addLayer({id: "track_tip", type: "line", source: "track_tip", layout, paint: {"line-color": byAltitude, "line-width": 3}});
         map.addLayer({id: "waypoints", type: "circle", source: "waypoints", minzoom: 5, paint: {"circle-radius": 3, "circle-color": "#a9b4c8"}});
@@ -65,9 +69,7 @@ function drawMap() {
     const point = latestPosition();
     const ends = active ? [sector.origin, sector.destination].filter(located) : [];
 
-    const trail = active ? fullTrail(sector) : [];
-    map.getSource("track").setData(collection(trail.slice(1).map((p, i) => (
-        lineString([[trail[i][0], trail[i][1]], [p[0], p[1]]], {altitude: p[2]})))));
+    drawTrail(active ? fullTrail(sector) : [], sector);
 
     // The plane, or his face at the airport until its position is known. When he isn't flying the
     // map is only a backdrop, behind the frosted card.
@@ -97,7 +99,23 @@ function drawMap() {
     }
 }
 
-/** The dotted line: the whole route until he takes off, then only what's left of it. */
+/** Where he's been: solid where he was tracked, dotted across anything that was missed. */
+function drawTrail(trail, sector) {
+    const tracked = [], gaps = [];
+    const place = ([lon, lat]) => ({lon, lat});
+    if (trail.length && located(sector.origin) && distanceNm(sector.origin, place(trail[0])) > GAP_NM) {
+        gaps.push(lineString(greatCircle(sector.origin, place(trail[0]))));
+    }
+    trail.slice(1).forEach((point, i) => {
+        const previous = trail[i];
+        if (point[5] - previous[5] > GAP_S) { gaps.push(lineString(greatCircle(place(previous), place(point)))); }
+        else { tracked.push(lineString([[previous[0], previous[1]], [point[0], point[1]]], {altitude: point[2]})); }
+    });
+    map.getSource("track").setData(collection(tracked));
+    map.getSource("gaps").setData(collection(gaps.filter((gap) => gap.geometry.coordinates.length)));
+}
+
+/** The dotted line ahead of him: the whole route until he takes off, then only what's left of it. */
 function drawRoute() {
     const sector = featuredSector();
     const phase = data.active === null ? null : livePhase(sector);
