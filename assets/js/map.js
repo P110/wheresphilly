@@ -19,7 +19,6 @@ const lineString = (coordinates, properties = {}) => ({type: "Feature", properti
 const collection = (features) => ({type: "FeatureCollection", features});
 
 function initialiseMap() {
-    if (typeof mapboxgl === "undefined") { return; }
     try {
         map = new mapboxgl.Map({
             container: "map",

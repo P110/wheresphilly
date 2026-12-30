@@ -3,6 +3,10 @@
 function asset(string $path): string { return "./$path?v=" . filemtime(__DIR__ . "/$path"); }
 
 $config = json_decode((string) @file_get_contents(__DIR__ . "/.config/config.json"), true) ?: [];
+
+// Written with JSON_HEX_TAG, so it's safe inside a script element
+$data = (string) @file_get_contents(__DIR__ . "/flight_data.json");
+if (json_decode($data) === null) { $data = "null"; }
 ?>
 <!DOCTYPE html>
 <html lang="en-GB">
@@ -17,15 +21,27 @@ $config = json_decode((string) @file_get_contents(__DIR__ . "/.config/config.jso
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&family=Overpass+Mono:wght@600;700&family=Varela+Round&display=swap">
-    <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.css">
+    <!-- media="print" until loaded, so a slow font or map stylesheet can't hold up the page -->
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&family=Overpass+Mono:wght@600;700&family=Varela+Round&display=swap">
+    <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.css" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="<?= asset("assets/css/main.css") ?>">
 
-    <script defer src="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.js"></script>
     <script>const MAP_TOKEN = <?= json_encode($config["mapbox_token"] ?? "", JSON_HEX_TAG) ?>;</script>
+    <script>
+        // The last known details, so there's something to show at once, and the first two requests,
+        // so they're already under way while the scripts below load
+        const EARLY = {
+            time: <?= time() ?>,
+            data: <?= $data ?>,
+            live: fetch("./live.php", {cache: "no-store"}),
+            wake: fetch("./get_flight_data.php", {cache: "no-store"}),
+        };
+    </script>
 <?php foreach (["format", "charts", "panel", "map", "main"] as $script): ?>
     <script defer src="<?= asset("assets/js/$script.js") ?>"></script>
 <?php endforeach ?>
+    <!-- Last, because it's by far the biggest: the details shouldn't have to wait for the map -->
+    <script defer src="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.js" onload="initialiseMap()"></script>
 </head>
 <body>
 

@@ -31,17 +31,42 @@ class AeroApi
         }
     }
 
-    /** Finds the flight for a rostered sector, or null if FlightAware doesn't list it. */
-    public function flight(array $duty): ?array
+    /**
+     * Finds the flights for rostered sectors, all at the same time.
+     * @param array[] $duties
+     * @return array<string, array|null|Throwable> by duty key: the flight, null if FlightAware
+     *         doesn't list it, or what went wrong
+     */
+    public function flights(array $duties): array
     {
-        $from = strtotime("{$duty['date']} 00:00");
-        $query = http_build_query([
-            "start" => gmdate("Y-m-d\TH:i:s\Z", $from),
-            "end" => gmdate("Y-m-d\TH:i:s\Z", $from + 30 * 3600),
-            "max_pages" => 1,
-        ]);
-        $data = $this->call("/flights/{$duty['code']}?$query", self::COST_FLIGHTS);
-        return self::pick($data["flights"] ?? [], $duty);
+        $results = [];
+        $urls = [];
+        foreach ($duties as $duty) {
+            $from = strtotime("{$duty['date']} 00:00");
+            $query = http_build_query([
+                "start" => gmdate("Y-m-d\TH:i:s\Z", $from),
+                "end" => gmdate("Y-m-d\TH:i:s\Z", $from + 30 * 3600),
+                "max_pages" => 1,
+            ]);
+            try {
+                $this->charge(self::COST_FLIGHTS);
+                $urls[$duty["key"]] = self::BASE . "/flights/{$duty['code']}?$query";
+            } catch (BudgetReached $e) {
+                $results[$duty["key"]] = $e;
+            }
+        }
+
+        $responses = Http::getAll($urls, $this->headers());
+        foreach ($duties as $duty) {
+            $key = $duty["key"];
+            if (!isset($urls[$key])) { continue; }
+            try {
+                $results[$key] = self::pick(Http::decode($urls[$key], $responses[$key])["flights"] ?? [], $duty);
+            } catch (RuntimeException $e) {
+                $results[$key] = $e;
+            }
+        }
+        return $results;
     }
 
     public static function pick(array $flights, array $duty): ?array
@@ -154,14 +179,21 @@ class AeroApi
 
     private function call(string $path, float $cost): array
     {
+        $this->charge($cost);
+        return Http::json(self::BASE . $path, $this->headers());
+    }
+
+    /** Counted before each request, so failures can never lead to unbounded spending. */
+    private function charge(float $cost): void
+    {
         if ($this->spend["usd"] + $cost > $this->budget) {
             throw new BudgetReached(sprintf("AeroAPI budget of $%.2f reached for %s", $this->budget, $this->spend["month"]));
         }
-        // Counted before the request so that failures can never lead to unbounded spending
         $this->spend["usd"] = round($this->spend["usd"] + $cost, 4);
         $this->spend["calls"]++;
-        return Http::json(self::BASE . $path, ["Accept: application/json", "x-apikey: {$this->key}"]);
     }
+
+    private function headers(): array { return ["Accept: application/json", "x-apikey: {$this->key}"]; }
 
     private static function ts(?string $value): ?int
     {

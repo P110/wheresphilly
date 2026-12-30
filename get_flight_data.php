@@ -1,11 +1,13 @@
 <?php
 /**
  * Updates flight_data.json. Run every minute from cron; it decides for itself what needs fetching.
+ * The page also requests it on opening, which is what allows paid AeroAPI calls for as long as
+ * someone keeps watching.
  *   php get_flight_data.php           normal run
  *   php get_flight_data.php --force   refresh the roster and every flight now (costs AeroAPI credit)
  */
 require __DIR__ . "/vendor/autoload.php";
-foreach (["Http", "Roster", "AeroApi", "FreeSources", "LiveFeed", "Flight", "Tracker"] as $class) {
+foreach (["Http", "Roster", "AeroApi", "FreeSources", "LiveFeed", "Flight", "Tracker", "Viewers"] as $class) {
     require __DIR__ . "/src/$class.php";
 }
 
@@ -31,25 +33,42 @@ function write_json(string $file, array $data, string $prefix = ""): void
     }
 }
 
-// Overlapping runs would double up on paid requests
+$visitor = PHP_SAPI !== "cli";
+if ($visitor) {
+    header("Content-Type: text/plain");
+    header("Cache-Control: no-store");
+    $watched = Viewers::present();
+    Viewers::mark();
+    // With someone already watching, everything is as current as it's going to be
+    if ($watched) { exit("OK\n"); }
+}
+
+// Overlapping runs would double up on paid requests. Cron can skip a turn, but a visitor is waiting
+// for this, so give a run that's in progress a few seconds to finish.
 $lock = fopen(__DIR__ . "/tracker.lock", "c");
-if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { exit("Already running\n"); }
+$giveUp = microtime(true) + ($visitor ? 15 : 0);
+while (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+    if (!$lock || microtime(true) >= $giveUp) { exit("Already running\n"); }
+    usleep(50000);
+}
 
 $config = json_decode((string) file_get_contents(__DIR__ . "/.config/config.json"), true);
 if (!is_array($config)) { http_response_code(500); exit("Missing or invalid .config/config.json\n"); }
 $state = is_file(STATE_FILE) ? json_decode(substr((string) file_get_contents(STATE_FILE), strlen(STATE_GUARD)), true) : null;
 
-$force = PHP_SAPI === "cli" && in_array("--force", $argv, true);
-$tracker = new Tracker($config, is_array($state) ? $state : [], time(), $force);
-$tracker->run();
-write_json(STATE_FILE, $tracker->state(), STATE_GUARD);
-write_json(OUTPUT_FILE, $tracker->output());
+$force = !$visitor && in_array("--force", $argv, true);
+$tracker = new Tracker($config, is_array($state) ? $state : [], time(), Viewers::present(), $force);
+$save = function () use ($tracker) {
+    write_json(STATE_FILE, $tracker->state(), STATE_GUARD);
+    write_json(OUTPUT_FILE, $tracker->output());
+};
+$tracker->run($save);
+$save();
 
 foreach ($tracker->log() as $line) { error_log("wheresphilly: $line"); }
-if (PHP_SAPI === "cli") {
+if (!$visitor) {
     $spend = $tracker->state()["spend"];
     printf("OK. AeroAPI spend for %s: $%.3f over %d calls\n", $spend["month"], $spend["usd"], $spend["calls"]);
 } else {
-    header("Content-Type: text/plain");
     echo "OK\n";
 }

@@ -2,7 +2,7 @@
 if (PHP_SAPI !== "cli") { http_response_code(404); exit; }
 // php tests/run.php   (no network access, no API credit)
 require __DIR__ . "/../vendor/autoload.php";
-foreach (["Http", "Roster", "AeroApi", "FreeSources", "LiveFeed", "Flight", "Tracker"] as $class) { require __DIR__ . "/../src/$class.php"; }
+foreach (["Http", "Roster", "AeroApi", "FreeSources", "LiveFeed", "Flight", "Tracker", "Viewers"] as $class) { require __DIR__ . "/../src/$class.php"; }
 error_reporting(E_ALL & ~E_DEPRECATED);
 date_default_timezone_set("Europe/London");
 
@@ -95,7 +95,7 @@ check("no match", AeroApi::pick([$listing("2028-12-31T18:25:00Z", "SSH")], $duty
 // ---- Budget: refuses before making a request
 $spend = ["month" => gmdate("Y-m"), "usd" => 4.998, "calls" => 9];
 $api = new AeroApi("unused", 5, $spend);
-try { $api->flight($duty + ["code" => "EZY1"]); $result = "called"; } catch (BudgetReached $e) { $result = "refused"; }
+$result = $api->flights([$duty + ["key" => "k", "code" => "EZY1"]])["k"] instanceof BudgetReached ? "refused" : "called";
 check("budget stops paid calls", [$result, $spend["usd"]], ["refused", 4.998]);
 $spend = ["month" => "2020-01", "usd" => 4.998, "calls" => 9];
 new AeroApi("unused", 5, $spend);
@@ -121,6 +121,24 @@ check("arrived before the next day's duties", $out["mode"], "off");
 check("day off shows the next duty", $page([], strtotime("2029-02-01 12:00"))["next_duty"]["date"], "2029-02-05");
 check("standby", $page([], strtotime("2029-02-21 12:00"))["mode"], "standby");
 check("only the next duty is published", strpos(json_encode($page([], $t)), "2029-02-11"), false);
+
+// ---- Paid calls only while someone's watching. A budget of zero stops any real request.
+$run = function (bool $paid, int $now, array $sectors = []) use ($roster) {
+    $stored = ["next_check" => PHP_INT_MAX, "parsed_for" => date("Y-m-d", $now)] + $roster;
+    $tracker = new Tracker(["monthly_budget_usd" => 0], ["roster" => $stored, "sectors" => $sectors], $now, $paid);
+    $tracker->run();
+    return $tracker;
+};
+$tried = function ($tracker) { return strpos(implode($tracker->log()), "budget") !== false; };
+check("nobody watching, nothing paid for", $tried($run(false, $t)), false);
+check("nobody watching, but a check is owed", $run(false, $t)->output()["status_due"], true);
+check("someone watching", $tried($run(true, $t)), true);
+$night = strtotime("2028-12-31 00:20");
+check("arriving after midnight checks last night's flight", $tried($run(true, $night)), true);
+check("but not once the morning comes", $tried($run(true, strtotime("2028-12-31 09:00"))), false);
+$done = $flight($airborne + ["on" => $t + 100, "in" => $t + 200]);
+$tracker = $run(true, $night, [$key => ["flight" => $done, "checked" => $night - 60, "track" => []]]);
+check("a finished flight isn't looked up again overnight", [$tried($tracker), isset($tracker->state()["sectors"][$key])], [false, true]);
 
 echo $failures ? "\n$failures failed\n" : "\nAll passed\n";
 exit($failures ? 1 : 0);

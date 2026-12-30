@@ -14,7 +14,7 @@ let drawnFacts = null;
 
 function drawPanel() {
     // Track, progress and timestamps change constantly without changing what needs building
-    const moving = ["track", "progress", "lastUpdate", "rosterUpdate"];
+    const moving = ["track", "progress", "lastUpdate", "rosterUpdate", "checked", "status_due"];
     const facts = JSON.stringify(data, (key, value) => moving.includes(key) ? undefined : value);
     if (facts !== drawnFacts) {
         drawnFacts = facts;
@@ -235,7 +235,8 @@ function drawLive() {
     const sector = featuredSector();
     const [headline, detail] = answer();
     if ($("answer").textContent !== headline) { $("answer").textContent = headline; }
-    $("answer_detail").textContent = detail;
+    // What's on screen could be hours old when nobody has been watching
+    $("answer_detail").textContent = waking && data.status_due ? "Checking for the latest…" : detail;
     drawFreshness(sector);
     if (!sector) { return; }
 
@@ -310,12 +311,14 @@ function drawFreshness(sector) {
     if (age > DATA_STALE_S) { warning = `Updates have stopped. This is from ${ago(age)}.`; }
     else if (data.rosterUpdate === null) { warning = "The roster can't be loaded at the moment."; }
     else if (rosterAge > ROSTER_STALE_S) { warning = `The roster hasn't updated for ${duration(rosterAge)}, so changes may be missing.`; }
+    else if (waking) { warning = ""; }
     else if (airborne && !point) { warning = "No position yet. He may be out of tracking range."; }
     else if (airborne && positionAge > POSITION_OLD_S) { warning = `Out of tracking range. Last seen ${ago(positionAge)}.`; }
 
     $("stale").hidden = warning === "";
     if ($("stale").textContent !== warning) { $("stale").textContent = warning; }
-    $("updated").textContent = `Flight details checked ${ago(age)}`;
+    const checked = sector ? sector.checked : data.lastUpdate;
+    $("updated").textContent = checked ? `Flight details checked ${ago(now() - checked)}` : "";
 }
 
 /* ================

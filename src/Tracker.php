@@ -2,7 +2,7 @@
 
 /**
  * One pass of the tracker. Designed to be run every minute: each source has its own schedule, so
- * most runs make no requests at all.
+ * most runs make no requests at all. AeroAPI is only used while someone is watching.
  */
 class Tracker
 {
@@ -20,17 +20,23 @@ class Tracker
     private $state;
     private $now;
     private $force;
+    private $paid;
     private $today;
     private $airports;
     private $api;
     private $feed;
     private $log = [];
 
-    public function __construct(array $config, array $state, int $now, bool $force = false)
+    /**
+     * @param bool $paid whether AeroAPI may be used on this run
+     * @param bool $force refresh the roster and every flight, due or not
+     */
+    public function __construct(array $config, array $state, int $now, bool $paid = false, bool $force = false)
     {
         $this->config = $config;
         $this->state = $state + ["roster" => null, "sectors" => [], "aircraft" => [], "weather" => [], "spend" => [], "errors" => []];
         $this->now = $now;
+        $this->paid = $paid || $force;
         $this->force = $force;
         $this->today = date("Y-m-d", $now);
         $this->airports = json_decode(file_get_contents(__DIR__ . "/../data/airports.json"), true);
@@ -39,25 +45,27 @@ class Tracker
         unset($this->state["photos"], $this->state["adsb"]); // from earlier versions
     }
 
-    public function run(): void
+    /** @param ?callable $progress called when there's something new worth showing before the end */
+    public function run(?callable $progress = null): void
     {
+        $progress = $progress ?? function () {};
         $this->attempt("roster", function () { $this->refreshRoster(); });
 
+        if ($this->refreshStatuses($this->currentFlights(true))) { $progress(); }
         $duties = $this->currentFlights();
-        foreach ($duties as $duty) {
-            $this->attempt("status", function () use ($duty) { $this->refreshStatus($duty); });
-        }
-        foreach ($duties as $duty) {
-            $this->refreshPosition($duty);
-            $this->refreshExtras($duty);
-        }
+        foreach ($duties as $duty) { $this->refreshPosition($duty); }
+        $progress();
+        foreach ($duties as $duty) { $this->refreshExtras($duty); }
         $this->attempt("weather", function () use ($duties) { $this->refreshWeather($duties); });
 
-        // Forget sectors that have rolled off the board
-        $keys = array_column($duties, "key");
-        $this->state["sectors"] = array_intersect_key($this->state["sectors"], array_flip($keys));
+        // Forget old sectors. Yesterday's stay, so a finished one isn't looked up again overnight.
+        $this->state["sectors"] = array_filter($this->state["sectors"], function ($key) {
+            return substr($key, 0, 10) >= $this->yesterday();
+        }, ARRAY_FILTER_USE_KEY);
         $this->state["aircraft"] = array_slice($this->state["aircraft"], -50, null, true);
     }
+
+    private function yesterday(): string { return date("Y-m-d", strtotime("{$this->today} -1 day")); }
 
     public function state(): array { return $this->state; }
 
@@ -97,18 +105,23 @@ class Tracker
         $this->log[] = "roster updated";
     }
 
-    /** Today's sectors, plus any from yesterday that were still going at midnight. */
-    private function currentFlights(): array
+    /**
+     * Today's sectors, plus any from yesterday that were still going at midnight.
+     * @param bool $possible include yesterday's that might be, because nobody was watching to check
+     */
+    private function currentFlights(bool $possible = false): array
     {
-        $yesterday = date("Y-m-d", strtotime("{$this->today} -1 day"));
+        $yesterday = $this->yesterday();
+        $possible = $possible && (int) date("G", $this->now) < 6;
         $flights = [];
         foreach ([$yesterday, $this->today] as $date) {
             foreach ($this->state["roster"]["days"][$date] ?? [] as $duty) {
                 if ($duty["kind"] !== "flight") { continue; }
                 if ($date === $yesterday) {
-                    $flight = $this->state["sectors"][$duty["key"]]["flight"] ?? null;
-                    $phase = Flight::phase($flight, $this->now);
-                    if ($phase !== "scheduled" && !in_array($phase, Flight::ACTIVE)) { continue; }
+                    $entry = $this->state["sectors"][$duty["key"]] ?? null;
+                    $phase = Flight::phase($entry["flight"] ?? null, $this->now);
+                    $unsure = $phase === "unknown" || empty($entry["checked"]);
+                    if ($phase !== "scheduled" && !in_array($phase, Flight::ACTIVE) && !($possible && $unsure)) { continue; }
                 }
                 $flights[] = $duty;
             }
@@ -116,23 +129,40 @@ class Tracker
         return $flights;
     }
 
-    private function refreshStatus(array $duty, bool $urgent = false): void
+    private function statusDue(array $duty, bool $urgent = false): bool
     {
-        $entry = $this->state["sectors"][$duty["key"]] ?? ["flight" => null, "checked" => 0, "track" => []];
+        $entry = $this->state["sectors"][$duty["key"]] ?? null;
+        if ($this->force || empty($entry["checked"]) || $this->now >= ($entry["retry_at"] ?? PHP_INT_MAX)) { return true; }
         $age = $this->now - $entry["checked"];
-        $interval = $entry["checked"] === 0 ? 0 : Flight::statusInterval($entry["flight"], $this->now);
-        $due = $this->force || $this->now >= ($entry["retry_at"] ?? PHP_INT_MAX) || ($interval !== null && $age >= $interval) || ($urgent && $age >= self::STATUS_MIN_GAP);
-        if (!$due) { return; }
+        $interval = Flight::statusInterval($entry["flight"], $this->now);
+        return ($interval !== null && $age >= $interval) || ($urgent && $age >= self::STATUS_MIN_GAP);
+    }
 
-        // Saved up front: if the call below throws, this is what schedules the next attempt
-        $entry["checked"] = $this->now;
-        $this->state["sectors"][$duty["key"]] = ["retry_at" => $this->now + self::STATUS_RETRY] + $entry;
-        unset($entry["retry_at"]);
-        // Keep the last known details if the flight briefly vanishes from the listing
-        $entry["flight"] = $this->api->flight($duty) ?? $entry["flight"];
-        $this->state["sectors"][$duty["key"]] = $entry;
-        unset($this->state["errors"]["status"]);
-        $this->log[] = "{$duty['code']} status: " . Flight::phase($entry["flight"], $this->now);
+    /** @return bool whether anything was looked up */
+    private function refreshStatuses(array $duties, bool $urgent = false): bool
+    {
+        $due = array_filter($duties, function ($duty) use ($urgent) { return $this->statusDue($duty, $urgent); });
+        if (!$this->paid || !$due) { return false; }
+
+        $flights = $this->api->flights($due);
+        foreach ($due as $duty) {
+            $entry = $this->state["sectors"][$duty["key"]] ?? ["flight" => null, "track" => []];
+            $entry["checked"] = $this->now;
+            unset($entry["retry_at"]);
+            $this->attempt("status", function () use ($duty, $flights, &$entry) {
+                $flight = $flights[$duty["key"]];
+                if ($flight instanceof Throwable) {
+                    $entry["retry_at"] = $this->now + self::STATUS_RETRY;
+                    throw $flight;
+                }
+                // Keep the last known details if the flight briefly vanishes from the listing
+                $entry["flight"] = $flight ?? $entry["flight"];
+                unset($this->state["errors"]["status"]);
+                $this->log[] = "{$duty['code']} status: " . Flight::phase($entry["flight"], $this->now);
+            });
+            $this->state["sectors"][$duty["key"]] = $entry;
+        }
+        return true;
     }
 
     private function refreshPosition(array $duty): void
@@ -145,7 +175,7 @@ class Tracker
         // Seeing him take off or land is a better cue for a paid status check than any timer
         $phase = Flight::phase($entry["flight"], $this->now);
         if ($feed["live"] !== null && Flight::contradicts($feed["live"], $phase, $this->place($duty["origin"]))) {
-            $this->attempt("status", function () use ($duty) { $this->refreshStatus($duty, true); });
+            $this->refreshStatuses([$duty], true);
             $phase = Flight::phase($entry["flight"], $this->now);
         }
         if (!in_array($phase, Flight::ACTIVE)) { return; }
@@ -159,7 +189,7 @@ class Tracker
         $last = end($entry["track"]) ?: null;
         $gap = empty($entry["backfilled"]) || $last === null || $this->now - $last[5] > self::POSITION_STALE;
         $trackAge = $this->now - ($entry["track_checked"] ?? 0);
-        if ($phase === "airborne" && $gap && $trackAge >= self::TRACK_INTERVAL) {
+        if ($this->paid && $phase === "airborne" && $gap && $trackAge >= self::TRACK_INTERVAL) {
             $entry["track_checked"] = $this->now;
             $this->attempt("track", function () use (&$entry) {
                 $points = $this->api->track($entry["flight"]["id"]);
@@ -184,6 +214,8 @@ class Tracker
             });
         }
         if (!in_array($phase, Flight::ACTIVE) && !($phase === "scheduled" && Flight::isSoon($flight, $this->now))) { return; }
+
+        if (!$this->paid) { return; }
 
         // Marked before the call, so a failure isn't retried (and paid for) every minute
         if ($registration && ($entry["day_for"] ?? null) !== $registration) {
@@ -277,6 +309,7 @@ class Tracker
         return [
             "version" => 3,
             "lastUpdate" => $this->now,
+            "status_due" => (bool) array_filter($this->currentFlights(true), function ($duty) { return $this->statusDue($duty); }),
             "rosterUpdate" => $this->state["roster"]["fetched"] ?? null,
             "today" => $this->today,
             "mode" => $mode,
@@ -320,6 +353,7 @@ class Tracker
             "destination" => $destination,
             "start" => $duty["start"],
             "phase" => $phase,
+            "checked" => $entry["checked"] ?? null,
             "diverted" => $flight["diverted"] ?? false,
             "dep" => $flight["out"] ?? null,
             "off" => $flight["off"] ?? null,

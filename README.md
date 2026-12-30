@@ -14,6 +14,9 @@ write to this folder and its files.
 Between those runs the page polls `live.php` every 5 seconds for the aircraft's position. The answer
 is cached and shared, so the number of visitors doesn't change the number of upstream requests.
 
+AeroAPI is the only paid source, and it's only used while someone has the page open. Opening the page
+requests `get_flight_data.php`, which checks his flights there and then if nobody else was watching.
+
 Most runs fetch nothing: each source has its own schedule. Use `--force` to refresh everything now.
 
 | Source | Used for | Cost |
