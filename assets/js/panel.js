@@ -61,6 +61,40 @@ function answer() {
     }
 }
 
+/** The frosted card shown over the map whenever he isn't on a flight. */
+function drawIdle(headline, detail) {
+    const idle = data.active === null;
+    document.body.classList.toggle("idle", idle);
+    if (!idle) { return; }
+
+    const next = nextRoster();
+    if ($("idle_answer").textContent !== headline) { $("idle_answer").textContent = headline; }
+    // While he's waiting to leave, the next roster below already says where to and when
+    $("idle_detail").textContent = data.mode === "waiting" && !waking ? "" : detail;
+    $("idle_next").innerHTML = next
+        ? `<strong>Next roster: ${next.when}</strong>${escapeHtml(next.what)}`
+        : "<strong>Nothing else on his roster yet</strong>";
+}
+
+/** What he's doing next: the rest of today's flights, or the next day he's working. */
+function nextRoster() {
+    const position = data.sectors.findIndex((sector) => sector.key === data.upcoming);
+    if (position >= 0) {
+        const flights = data.sectors.slice(position);
+        const time = best(flights[0].dep) ? clock(best(flights[0].dep)) : flights[0].start;
+        return {when: `today${time ? ` at ${time}` : ""}`, what: journey(flights)};
+    }
+    if (!data.next_duty) { return null; }
+    const {date, duties} = data.next_duty;
+    const [first] = duties;
+    const time = !first.start ? "" : first.end ? `, ${first.start} to ${first.end}` : ` at ${first.start}`;
+    const flights = duties.filter((duty) => duty.kind === "flight");
+    return {when: day(date) + time, what: first.kind === "flight" ? journey(flights) : first.label};
+}
+
+/** A day's flights as one line: Liverpool → Jersey → Liverpool. */
+const journey = (flights) => [flights[0].origin.name, ...flights.map((flight) => flight.destination.name)].join(" → ");
+
 /** A flight that should have left but hasn't is late, whatever the last estimate said. */
 const overdue = (sector) => sector.phase === "scheduled" && now() - best(sector.dep) >= 5 * 60;
 
@@ -236,7 +270,9 @@ function drawLive() {
     const [headline, detail] = answer();
     if ($("answer").textContent !== headline) { $("answer").textContent = headline; }
     // What's on screen could be hours old when nobody has been watching
-    $("answer_detail").textContent = waking && data.status_due ? "Checking for the latest…" : detail;
+    const checking = waking && data.status_due ? "Checking for the latest…" : "";
+    $("answer_detail").textContent = checking || detail;
+    drawIdle(headline, checking || detail);
     drawFreshness(sector);
     if (!sector) { return; }
 

@@ -74,8 +74,10 @@ function drawMap() {
     map.getSource("track").setData(collection(trail.slice(1).map((p, i) => (
         lineString([[trail[i][0], trail[i][1]], [p[0], p[1]]], {altitude: p[2]})))));
 
-    // The plane once he's on it. Before that his face, plus the plane if it's still flying in.
-    const resting = active ? (point ? null : sector.origin) : data.last_seen;
+    // The plane, or his face at the airport until its position is known. When he isn't flying the
+    // map is only a backdrop, behind the frosted card.
+    const showPlane = Boolean(active && point);
+    const resting = active && !point ? sector.origin : null;
     // Labels at each end, except under his face
     airportMarkers.forEach((marker) => marker.remove());
     airportMarkers = ends.filter((place) => !resting || place.code !== resting.code).map((place) => {
@@ -85,8 +87,6 @@ function drawMap() {
         return new mapboxgl.Marker({element, anchor: "top", offset: [0, 8]}).setLngLat([place.lon, place.lat]).addTo(map);
     });
 
-    const inbound = !active && point && located(resting) && distanceNm(point, resting) > 5;
-    const showPlane = Boolean(point && (active || inbound));
     if (!showPlane) { shownPosition = null; map.getSource("track_tip").setData(collection([])); }
     planeMarker = placeMarker(planeMarker, "plane_marker", showPlane ? shownPosition ?? [point.lon, point.lat] : null);
     phillyMarker = placeMarker(phillyMarker, "philly_marker", located(resting) ? [resting.lon, resting.lat] : null);
@@ -94,7 +94,7 @@ function drawMap() {
     $("view_toggle").hidden = !showPlane;
 
     // Only re-frame when the situation changes, so it never fights someone exploring the map
-    const view = `${data.active}|${showPlane}|${resting ? resting.code : ""}`;
+    const view = `${data.active}|${showPlane}|${data.last_seen ? data.last_seen.code : ""}`;
     if (view !== framedView) {
         framedView = view;
         frameMap();
@@ -112,7 +112,7 @@ function placeMarker(marker, className, position) {
 
 function frameMap() {
     const sector = featuredSector();
-    const point = planeMarker ? latestPosition() : null;
+    const point = data.active ? latestPosition() : null;
     const animation = reducedMotion ? {duration: 0} : {duration: 1500};
     const places = data.active ? [sector.origin, sector.destination].filter(located) : [data.last_seen].filter(located);
     if (point) { places.push(point); }
@@ -209,10 +209,8 @@ function movePlane() {
     shownPosition = jump || reducedMotion ? target : shownPosition.map((value, axis) => value + (target[axis] - value) * 0.2);
 
     planeMarker.setLngLat(shownPosition);
-    if (data.active) {
-        const last = fullTrail(featuredSector()).pop();
-        map.getSource("track_tip").setData(last ? lineString([[last[0], last[1]], shownPosition], {altitude: point.altitude}) : collection([]));
-    }
+    const last = fullTrail(featuredSector()).pop();
+    map.getSource("track_tip").setData(last ? lineString([[last[0], last[1]], shownPosition], {altitude: point.altitude}) : collection([]));
     keepCentred();
 }
 
