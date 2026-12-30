@@ -1,66 +1,63 @@
-<?php const WP_VERSION = 0.017; ?>
+<?php
+/** Adds the file's modified time so browsers pick up changes straight away. */
+function asset(string $path): string { return "./$path?v=" . filemtime(__DIR__ . "/$path"); }
 
+$config = json_decode((string) @file_get_contents(__DIR__ . "/.config/config.json"), true) ?: [];
+?>
 <!DOCTYPE html>
-<html lang="eng">
+<html lang="en-GB">
 <head>
-    <!-- Internal Styles -->
-    <link rel="stylesheet" href="./assets/css/main.css?ver=<?= WP_VERSION; ?>"/>
+    <meta charset="utf-8">
+    <title>Where's Philly?</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#101a2c">
+    <meta name="description" content="Follow Philly around Europe, one sector at a time.">
+    <link rel="icon" type="image/png" href="./assets/img/philly_square.png">
+    <link rel="apple-touch-icon" href="./assets/img/philly_square.png">
 
-    <!-- Scripts -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.1/jquery.min.js"
-            integrity="sha512-aVKKRRi/Q/YV+4mjoKBsE4x3H+BkegoM/em46NNlCqNTmUYADjBbeNefNxYV7giUp0VxICtqdrbqU7iVaeZNXA=="
-            crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-    <script src="./assets/js/main.js?ver=<?= WP_VERSION; ?>" type="text/javascript"></script>
-
-    <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Lato&family=Varela+Round&family=Overpass+Mono:wght@700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&family=Overpass+Mono:wght@600;700&family=Varela+Round&display=swap">
+    <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.css">
+    <link rel="stylesheet" href="<?= asset("assets/css/main.css") ?>">
 
-    <!-- Mapbox API -->
-    <script src='https://api.mapbox.com/mapbox-gl-js/v2.1.1/mapbox-gl.js'></script>
-    <link href='https://api.mapbox.com/mapbox-gl-js/v2.1.1/mapbox-gl.css' rel='stylesheet'/>
-
-    <!-- Meta Info -->
-    <title>Where's Philly?</title>
-    <meta name="viewport" content="width=device-width"/>
-    <link rel="icon" type="image/x-icon" href="./assets/img/philly_square.png">
+    <script defer src="https://api.mapbox.com/mapbox-gl-js/v3.8.0/mapbox-gl.js"></script>
+    <script>const MAP_TOKEN = <?= json_encode($config["mapbox_token"] ?? "", JSON_HEX_TAG) ?>;</script>
+<?php foreach (["format", "charts", "panel", "map", "main"] as $script): ?>
+    <script defer src="<?= asset("assets/js/$script.js") ?>"></script>
+<?php endforeach ?>
 </head>
 <body>
 
-<!-- Map Column -->
-<div class="column _75 map_container" style="position:relative;">
-    <div class="map" id="map"></div>
-    <div id="not_flying" style="background-color: rgba(0, 0, 0, 0.45);backdrop-filter: blur(5px);-webkit-backdrop-filter: blur(5px);height:100%;width:100%;position:absolute;top:0;left:0;display:flex;justify-content: center;align-items: center;flex-direction: column;">
-        <img src="./assets/img/philly_square.png" style="max-height:40%;height:400px;" />
+<main class="map_area">
+    <div id="map" aria-label="Map showing where Philly is"></div>
+    <button id="view_toggle" type="button" hidden>Follow plane</button>
+</main>
 
-        <div style="height:20px;"></div>
+<aside class="panel">
+    <header class="masthead">
+        <img src="./assets/img/philly_square.png" alt="" width="84" height="84">
+        <div>
+            <h1>Where's Philly?</h1>
+            <p id="answer" aria-live="polite">Looking for him…</p>
+            <p id="answer_detail"></p>
+        </div>
+    </header>
 
-        <span style="font-size:45px;font-weight:bold;font-family:'Varela Round', sans-serif;">Where's Philly?</span>
-        Check back for his next scheduled flight!
-    </div>
-</div>
+    <p id="stale" class="stale" role="status" hidden></p>
+    <div id="flight" hidden></div>
+    <section id="today" hidden></section>
+    <section id="next_duty" hidden></section>
 
-<!-- Info Column -->
-<div class="column _25" id="info_col" style="transition:opacity 0.5s;opacity:0;height: calc(100vh - 20px);overflow: auto;flex-direction:column;">
+    <footer>
+        <p id="updated"></p>
+        <p>All times are UK time. Flight data from <a href="https://www.flightaware.com">FlightAware</a>,
+            live positions from <a href="https://adsb.fi">adsb.fi</a> and
+            <a href="https://www.adsb.lol">adsb.lol</a>
+            (<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>),
+            weather from <a href="https://aviationweather.gov">aviationweather.gov</a>.</p>
+    </footer>
+</aside>
 
-    <div id="active_sector" style="width:100%;display: flex;flex-direction: column;">
-
-
-    </div>
-
-    <h2 style="font-family:'Varela Round', sans-serif;text-align:center;width:100%;">Today's Sectors</h2>
-    <div id="todays_sectors" style="width:100%;display:flex;flex-direction: column;">
-    </div>
-
-    <h2 style="font-family:'Varela Round', sans-serif;text-align:center;width:100%;margin-bottom:0;">Next Scheduled Duty</h2>
-    <div id="upNext" style="width:100%;display:flex;flex-direction: column;">
-    </div>
-
-
-</div>
-
-<!-- Initialise Dashboard -->
-<script>initialise();</script>
 </body>
 </html>

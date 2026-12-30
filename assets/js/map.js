@@ -1,0 +1,270 @@
+/* Where's Philly Dashboard: the map
+ * MAP_TOKEN is set by index.php.
+ */
+
+const MAX_GLIDE_S = 120;        // how long to keep the plane moving on its last known heading
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let map = null;
+let mapReady = false;
+let following = false;
+let framedView = null;          // which situation the map was last framed for
+let planeMarker = null;
+let phillyMarker = null;
+let airportMarkers = [];
+let shownPosition = null;       // where the plane is drawn, which eases towards where it is
+
+const located = (place) => Boolean(place) && place.lat !== undefined;
+const lineString = (coordinates, properties = {}) => ({type: "Feature", properties, geometry: {type: "LineString", coordinates}});
+const collection = (features) => ({type: "FeatureCollection", features});
+
+function initialiseMap() {
+    if (typeof mapboxgl === "undefined") { return; }
+    try {
+        map = new mapboxgl.Map({
+            container: "map",
+            style: "mapbox://styles/mapbox/dark-v11",
+            projection: "mercator",
+            bounds: [[-11, 35], [20, 60]],
+            accessToken: MAP_TOKEN,
+            dragRotate: false,
+            pitchWithRotate: false,
+        });
+    } catch (error) {
+        console.error("Map unavailable:", error); // the panel still works without it
+        return;
+    }
+    map.touchZoomRotate.disableRotation();
+    watchGestures();
+    map.on("load", () => {
+        const layout = {"line-join": "round", "line-cap": "round"};
+        // One hue, brighter with height, so climbs and descents show on the trail
+        const byAltitude = ["interpolate", ["linear"], ["get", "altitude"], 0, "#9c4a10", 15000, "#ff7a1a", 38000, "#ffd2ab"];
+        ["route", "waypoints", "track", "track_tip"].forEach((id) => map.addSource(id, {type: "geojson", data: collection([])}));
+        map.addLayer({id: "route", type: "line", source: "route", layout, paint: {"line-color": "#a9b4c8", "line-width": 2, "line-dasharray": [1, 3]}});
+        map.addLayer({id: "track", type: "line", source: "track", layout, paint: {"line-color": byAltitude, "line-width": 3}});
+        map.addLayer({id: "track_tip", type: "line", source: "track_tip", layout, paint: {"line-color": byAltitude, "line-width": 3}});
+        map.addLayer({id: "waypoints", type: "circle", source: "waypoints", minzoom: 5, paint: {"circle-radius": 3, "circle-color": "#a9b4c8"}});
+        map.addLayer({
+            id: "waypoint_names", type: "symbol", source: "waypoints", minzoom: 6,
+            layout: {"text-field": ["get", "name"], "text-size": 12, "text-offset": [0, 0.8], "text-anchor": "top"},
+            paint: {"text-color": "#a9b4c8", "text-halo-color": "#101a2c", "text-halo-width": 1},
+        });
+        mapReady = true;
+        if (data) { drawMap(); }
+        requestAnimationFrame(glide);
+    });
+}
+
+/** Redraws everything except the plane's moment-to-moment movement. */
+function drawMap() {
+    if (!mapReady) { return; }
+    const sector = featuredSector();
+    const active = data.active !== null;
+    const point = latestPosition();
+    const ends = active ? [sector.origin, sector.destination].filter(located) : [];
+
+    // The filed route when there is one, otherwise the shortest path
+    const waypoints = active ? sector.waypoints : [];
+    const planned = waypoints.length > 1 ? waypoints.map(([lon, lat]) => [lon, lat]) : ends.length === 2 ? greatCircle(...ends) : [];
+    map.getSource("route").setData(lineString(planned));
+    map.getSource("waypoints").setData(collection(waypoints.map(([lon, lat, name]) => (
+        {type: "Feature", properties: {name}, geometry: {type: "Point", coordinates: [lon, lat]}}))));
+
+    const trail = active ? fullTrail(sector) : [];
+    map.getSource("track").setData(collection(trail.slice(1).map((p, i) => (
+        lineString([[trail[i][0], trail[i][1]], [p[0], p[1]]], {altitude: p[2]})))));
+
+    // The plane once he's on it. Before that his face, plus the plane if it's still flying in.
+    const resting = active ? (point ? null : sector.origin) : data.last_seen;
+    // Labels at each end, except under his face
+    airportMarkers.forEach((marker) => marker.remove());
+    airportMarkers = ends.filter((place) => !resting || place.code !== resting.code).map((place) => {
+        const element = document.createElement("div");
+        element.className = "airport_marker";
+        element.textContent = place.code;
+        return new mapboxgl.Marker({element, anchor: "top", offset: [0, 8]}).setLngLat([place.lon, place.lat]).addTo(map);
+    });
+
+    const inbound = !active && point && located(resting) && distanceNm(point, resting) > 5;
+    const showPlane = Boolean(point && (active || inbound));
+    if (!showPlane) { shownPosition = null; map.getSource("track_tip").setData(collection([])); }
+    planeMarker = placeMarker(planeMarker, "plane_marker", showPlane ? shownPosition ?? [point.lon, point.lat] : null);
+    phillyMarker = placeMarker(phillyMarker, "philly_marker", located(resting) ? [resting.lon, resting.lat] : null);
+    if (planeMarker && point.heading != null) { planeMarker.setRotation(point.heading); }
+    $("view_toggle").hidden = !showPlane;
+
+    // Only re-frame when the situation changes, so it never fights someone exploring the map
+    const view = `${data.active}|${showPlane}|${resting ? resting.code : ""}`;
+    if (view !== framedView) {
+        framedView = view;
+        frameMap();
+    }
+}
+
+function placeMarker(marker, className, position) {
+    if (!position) { marker?.remove(); return null; }
+    if (marker) { return marker.setLngLat(position); }
+    const element = document.createElement("div");
+    element.className = className;
+    return new mapboxgl.Marker({element, rotationAlignment: className === "plane_marker" ? "map" : "auto"})
+        .setLngLat(position).addTo(map);
+}
+
+function frameMap() {
+    const sector = featuredSector();
+    const point = planeMarker ? latestPosition() : null;
+    const animation = reducedMotion ? {duration: 0} : {duration: 1500};
+    const places = data.active ? [sector.origin, sector.destination].filter(located) : [data.last_seen].filter(located);
+    if (point) { places.push(point); }
+
+    if (following && point) {
+        map.easeTo({center: estimatedPosition(point), zoom: 9, ...animation});
+    } else if (places.length > 1) {
+        const bounds = new mapboxgl.LngLatBounds();
+        places.forEach((place) => bounds.extend([place.lon, place.lat]));
+        map.fitBounds(bounds, {padding: {top: 90, bottom: 60, left: 60, right: 60}, maxZoom: 10, ...animation});
+    } else if (places.length) {
+        map.easeTo({center: [places[0].lon, places[0].lat], zoom: 6, ...animation});
+    }
+}
+
+function setFollowing(value) {
+    following = value;
+    $("view_toggle").textContent = following ? "Show whole route" : "Follow plane";
+    // While following, zoom towards the plane instead of the cursor or fingers. The option is only
+    // read when a handler is switched on, so turn each one off first.
+    const options = following ? {around: "center"} : undefined;
+    [map.scrollZoom, map.touchZoomRotate].forEach((handler) => { handler.disable(); handler.enable(options); });
+    map.touchZoomRotate.disableRotation();
+}
+
+/* ================
+ * Gestures
+ * Dragging away stops following. Zooming doesn't, including a pinch, which Mapbox also reports as
+ * a drag. Moving the map cancels any gesture in progress, so nothing may do that mid-touch.
+ * ================ */
+
+const DRAG_AWAY_PX = 25;        // further than a finger slips while the second one is landing
+let holding = false;            // a finger or mouse button is down on the map
+let pinched = false;            // this touch has had two fingers down at some point
+let holdStart = null;
+
+function watchGestures() {
+    const surface = map.getCanvasContainer();
+    const begin = (point) => { holding = true; holdStart = [point.clientX, point.clientY]; };
+    const moved = (point) => {
+        if (!following || !holding || pinched) { return; }
+        if (Math.hypot(point.clientX - holdStart[0], point.clientY - holdStart[1]) > DRAG_AWAY_PX) { setFollowing(false); }
+    };
+
+    surface.addEventListener("touchstart", (event) => {
+        if (event.touches.length === 1) { pinched = false; begin(event.touches[0]); } else { pinched = true; }
+    }, {passive: true});
+    surface.addEventListener("touchmove", (event) => {
+        if (event.touches.length > 1) { pinched = true; }
+        moved(event.touches[0]);
+    }, {passive: true});
+    ["touchend", "touchcancel"].forEach((type) => surface.addEventListener(type, (event) => {
+        if (event.touches.length === 0) { holding = false; }
+    }));
+
+    surface.addEventListener("mousedown", (event) => { pinched = false; begin(event); });
+    window.addEventListener("mousemove", (event) => { if (event.buttons) { moved(event); } });
+    window.addEventListener("mouseup", () => { holding = false; });
+    window.addEventListener("blur", () => { holding = false; });
+}
+
+/** Keeps the plane in the middle at whatever zoom has been chosen, without cutting a gesture short. */
+function keepCentred() {
+    if (!following || holding || map.isMoving()) { return; }
+    const middle = map.project(map.getCenter());
+    const drift = map.project(shownPosition).dist(middle);
+    // Glide back after a pinch has nudged the map; otherwise just track the plane
+    if (drift > 10 && !reducedMotion) { map.easeTo({center: shownPosition, duration: 300}); }
+    else { map.setCenter(shownPosition); }
+}
+
+/* ================
+ * Movement
+ * ================ */
+
+/** Positions arrive every few seconds, so carry the plane along its heading in between. */
+function estimatedPosition(point) {
+    const elapsed = Math.min(Math.max(0, now() - point.time), MAX_GLIDE_S);
+    if (point.heading == null || point.ground || point.altitude === 0) { return [point.lon, point.lat]; }
+    const degrees = point.speed * elapsed / 3600 / 60; // knots to degrees of latitude
+    const heading = point.heading * Math.PI / 180;
+    return [
+        point.lon + degrees * Math.sin(heading) / Math.cos(point.lat * Math.PI / 180),
+        point.lat + degrees * Math.cos(heading),
+    ];
+}
+
+function movePlane() {
+    const point = latestPosition();
+    if (!point || !planeMarker) { return; }
+    const target = estimatedPosition(point);
+    // Ease small corrections; jump if the plane has really moved
+    const jump = !shownPosition || Math.hypot(target[0] - shownPosition[0], target[1] - shownPosition[1]) > 0.3;
+    shownPosition = jump || reducedMotion ? target : shownPosition.map((value, axis) => value + (target[axis] - value) * 0.2);
+
+    planeMarker.setLngLat(shownPosition);
+    if (data.active) {
+        const last = fullTrail(featuredSector()).pop();
+        map.getSource("track_tip").setData(last ? lineString([[last[0], last[1]], shownPosition], {altitude: point.altitude}) : collection([]));
+    }
+    keepCentred();
+}
+
+let lastMove = 0;
+function glide(time) {
+    // Ten steps a second is smooth at these speeds without keeping phones busy
+    if (data && time - lastMove > (reducedMotion ? 5000 : 100)) {
+        lastMove = time;
+        movePlane();
+    }
+    requestAnimationFrame(glide);
+}
+
+/* ================
+ * Geography
+ * ================ */
+
+let overhead = null;            // the country he's over, or null over the sea
+let overheadChecked = 0;
+
+/** Looks up the country below him, about once a minute while he's in the air. */
+async function lookDown() {
+    const sector = featuredSector();
+    const point = latestPosition();
+    if (!sector || !point || livePhase(sector) !== "airborne") { overhead = null; return; }
+    if (Date.now() - overheadChecked < 60000) { return; }
+    overheadChecked = Date.now();
+    try {
+        const query = `longitude=${point.lon}&latitude=${point.lat}&types=country&language=en&access_token=${MAP_TOKEN}`;
+        const result = await (await fetch(`https://api.mapbox.com/search/geocode/v6/reverse?${query}`)).json();
+        overhead = result.features?.[0]?.properties.name ?? null;
+    } catch (error) {
+        overhead = null;
+    }
+}
+
+/** Points along the shortest path between two airports, for the dashed line. */
+function greatCircle(from, to, steps = 64) {
+    const radians = Math.PI / 180;
+    const vector = ({lat, lon}) => [
+        Math.cos(lat * radians) * Math.cos(lon * radians),
+        Math.cos(lat * radians) * Math.sin(lon * radians),
+        Math.sin(lat * radians),
+    ];
+    const a = vector(from), b = vector(to);
+    const angle = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+    if (angle === 0) { return []; }
+    return Array.from({length: steps + 1}, (_, i) => {
+        const p = Math.sin((1 - i / steps) * angle) / Math.sin(angle);
+        const q = Math.sin(i / steps * angle) / Math.sin(angle);
+        const [x, y, z] = [0, 1, 2].map((axis) => p * a[axis] + q * b[axis]);
+        return [Math.atan2(y, x) / radians, Math.atan2(z, Math.hypot(x, y)) / radians];
+    });
+}

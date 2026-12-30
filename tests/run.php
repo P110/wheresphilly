@@ -1,0 +1,126 @@
+<?php
+if (PHP_SAPI !== "cli") { http_response_code(404); exit; }
+// php tests/run.php   (no network access, no API credit)
+require __DIR__ . "/../vendor/autoload.php";
+foreach (["Http", "Roster", "AeroApi", "FreeSources", "LiveFeed", "Flight", "Tracker"] as $class) { require __DIR__ . "/../src/$class.php"; }
+error_reporting(E_ALL & ~E_DEPRECATED);
+date_default_timezone_set("Europe/London");
+
+$failures = 0;
+function check(string $name, $actual, $expected): void
+{
+    global $failures;
+    if ($actual === $expected) { echo "ok    $name\n"; return; }
+    $failures++;
+    echo "FAIL  $name\n      expected " . json_encode($expected) . "\n      actual   " . json_encode($actual) . "\n";
+}
+
+// ---- Roster: the workbook's layout and quirks, with made-up duties, newest first
+$day = function (string $date) { return PhpOffice\PhpSpreadsheet\Shared\Date::PHPToExcel(new DateTime("$date UTC")); };
+$rows = [
+    ["Sector count", "Date", "Start time", "Origin", "Airport Code", "Destination", "Airport Code", "Outbound flight code", "Plane", "", "", ""],
+    [1512, null, null, "Liverpool", "LPL", null, null, null, null, null, null, null],
+    [1510, $day("2029-02-21"), null, "Liverpool", "LPL", null, "standby", null, null, "0615-14:15", null, null],
+    [null, $day("2029-02-11"), null, "Liverpool", "LPL", null, "On line learning", null, null, "07:00-15:00", null, null],
+    [1503, $day("2029-02-05"), null, "Bristol", "BRS", "Liverpool ", "LPL", 1003, null, null, null, null],
+    [1502, $day("2029-02-05"), null, "Nice", "NCE", "Bristol", "BRS", 1002, null, null, null, null],
+    [1501, $day("2029-02-05"), 0.25, "Liverpool", "LPL", "Nice", "NCE", 1001, null, null, null, null],
+    [1432, $day("2028-12-30"), 0.76736111, "Sharm el-Sheikh", "SSH", "Liverpool", "LPL", 3468, "G-UZLC", null, null, null],
+    [null, $day("2028-12-29"), null, "Sharm el-Sheikh", "SSH", null, "Hotel standby", null, null, "12:30-20:30", null, null],
+    [1430, $day("2028-12-28"), null, "Liverpool", "LPL", "Sharm el-Sheikh", "SSH", 3467, "G-UZLC", null, null, null],
+    [1428, $day("2028-12-27"), null, "Liverpool", "LPL", "Belfast City", "BHD", 531, null, null, 532, null],
+];
+$roster = Roster::parse($rows, "2028-12-30");
+$codes = function ($date) use ($roster) { return array_column($roster["days"][$date], "code"); };
+check("ignores headers, undated rows and old days", array_keys($roster["days"]), ["2028-12-29", "2028-12-30", "2029-02-05", "2029-02-11", "2029-02-21"]);
+check("one-way sector has no phantom return", $codes("2028-12-30"), ["EZY3468"]);
+check("multi-sector day is in flying order", $codes("2029-02-05"), ["EZY1001", "EZY1002", "EZY1003"]);
+check("start time", $roster["days"]["2028-12-30"][0]["start"], "18:25");
+check("hotel standby", [$roster["days"]["2028-12-29"][0]["kind"], $roster["days"]["2028-12-29"][0]["end"]], ["standby", "20:30"]);
+check("sloppy standby hours", $roster["days"]["2029-02-21"][0]["start"], "06:15");
+check("training is not a standby", [$roster["days"]["2029-02-11"][0]["kind"], $roster["days"]["2029-02-11"][0]["label"]], ["other", "On line learning"]);
+check("last seen where his latest flight ended", $roster["last_seen"]["code"], "SSH");
+$return = Roster::parse($rows, "2028-12-27")["days"]["2028-12-27"];
+check("out-and-back becomes two sectors", [$return[1]["code"], $return[1]["origin"]["code"], $return[1]["destination"]["code"]], ["EZY532", "BHD", "LPL"]);
+
+// ---- Flight stages and check frequency
+$t = strtotime("2028-12-30 18:25");
+$times = function ($base, $actual = null) { return ["scheduled" => $base, "estimated" => $base, "actual" => $actual]; };
+$flight = function (array $actual = []) use ($t, $times) {
+    return ["id" => "x", "registration" => "G-UZLC", "aircraft_type" => "A20N", "cancelled" => false, "diverted" => false, "progress" => 0,
+        "out" => $times($t, $actual["out"] ?? null), "off" => $times($t + 600, $actual["off"] ?? null),
+        "on" => $times($t + 21600, $actual["on"] ?? null), "in" => $times($t + 22000, $actual["in"] ?? null)];
+};
+$airborne = ["out" => $t, "off" => $t + 600];
+check("scheduled", Flight::phase($flight(), $t), "scheduled");
+check("taxiing", Flight::phase($flight(["out" => $t]), $t + 60), "taxiing");
+check("airborne", Flight::phase($flight($airborne), $t + 3600), "airborne");
+check("landed", Flight::phase($flight($airborne + ["on" => $t + 21600]), $t + 21700), "landed");
+check("missing gate arrival still completes", Flight::phase($flight($airborne + ["on" => $t + 21600]), $t + 25000), "arrived");
+check("lost flight stops being active", Flight::phase($flight($airborne), $t + 40000), "unknown");
+check("cancelled", Flight::phase(["cancelled" => true] + $flight(), $t), "cancelled");
+check("finished flights cost nothing more", Flight::statusInterval($flight($airborne + ["on" => 1, "in" => 1]), $t), null);
+check("quiet long before departure", Flight::statusInterval($flight(), $t - 6 * 3600), 3 * 3600);
+check("frequent around departure", Flight::statusInterval($flight(), $t - 600), 600);
+check("relaxed in the cruise", Flight::statusInterval($flight($airborne), $t + 7200), 900);
+check("frequent on approach", Flight::statusInterval($flight($airborne), $t + 21000), 300);
+$lpl = ["lat" => 53.33, "lon" => -2.85]; $ssh = ["lat" => 27.98, "lon" => 34.39];
+check("SSH-LPL distance is sensible", abs(Flight::distance(27.98, 34.39, 53.33, -2.85) - 2230) < 60, true);
+check("progress at each end", [Flight::progress([34.39, 27.98], $ssh, $lpl), Flight::progress([-2.85, 53.33], $ssh, $lpl)], [0, 100]);
+
+// ---- Live feed
+$sample = ["now" => 1798656520000, "ac" => [["flight" => "EZY76BZ ", "alt_baro" => 32425, "gs" => 427.5, "track" => 141.17, "baro_rate" => -1536, "lat" => 52.5, "lon" => -2.3, "seen_pos" => 4.4, "mach" => 0.744]]];
+$live = LiveFeed::parse($sample, "adsb.fi");
+check("live position", [$live["altitude"], $live["callsign"], $live["climb"], $live["time"], $live["squawk"]], [32425, "EZY76BZ", -1536, 1798656516, null]);
+$sample["ac"][0]["alt_baro"] = "ground";
+check("on the ground", [LiveFeed::parse($sample, "x")["ground"], LiveFeed::parse($sample, "x")["altitude"]], [true, 0]);
+check("aircraft out of range", LiveFeed::parse(["ac" => []], "x"), null);
+$at = function ($ground, $climb, $lat) { return ["ground" => $ground, "climb" => $climb, "lat" => $lat, "lon" => 34.39]; };
+check("climbing away means he's left", Flight::contradicts($at(false, 2000, 28.1), "scheduled", $ssh), true);
+check("aircraft flying in isn't him leaving", Flight::contradicts($at(false, -1200, 28.1), "scheduled", $ssh), false);
+check("aircraft elsewhere isn't him leaving", Flight::contradicts($at(false, 2000, 45.0), "scheduled", $ssh), false);
+check("touchdown", Flight::contradicts($at(true, 0, 53.3), "airborne", $ssh), true);
+
+// ---- Logbook
+check("logbook counts only the past", [$roster["logbook"]["sectors"], $roster["logbook"]["airports"], $roster["logbook"]["aircraft"]], [1430, 3, ["G-UZLC" => 1]]);
+
+// ---- AeroAPI: choosing the right day's flight
+$listing = function ($out, $from, $cancelled = false) { return ["fa_flight_id" => "$out$from", "scheduled_out" => $out, "origin" => ["code_iata" => $from], "cancelled" => $cancelled]; };
+$duty = ["date" => "2028-12-30", "origin" => ["code" => "SSH"]];
+$picked = AeroApi::pick([$listing("2028-12-31T18:25:00Z", "SSH"), $listing("2028-12-30T09:00:00Z", "LPL"), $listing("2028-12-30T18:25:00Z", "SSH")], $duty);
+check("matches date and origin", $picked["id"], "2028-12-30T18:25:00ZSSH");
+check("prefers the flight that wasn't cancelled", AeroApi::pick([$listing("2028-12-30T08:00:00Z", "SSH", true), $listing("2028-12-30T18:25:00Z", "SSH")], $duty)["id"], "2028-12-30T18:25:00ZSSH");
+check("no match", AeroApi::pick([$listing("2028-12-31T18:25:00Z", "SSH")], $duty), null);
+
+// ---- Budget: refuses before making a request
+$spend = ["month" => gmdate("Y-m"), "usd" => 4.998, "calls" => 9];
+$api = new AeroApi("unused", 5, $spend);
+try { $api->flight($duty + ["code" => "EZY1"]); $result = "called"; } catch (BudgetReached $e) { $result = "refused"; }
+check("budget stops paid calls", [$result, $spend["usd"]], ["refused", 4.998]);
+$spend = ["month" => "2020-01", "usd" => 4.998, "calls" => 9];
+new AeroApi("unused", 5, $spend);
+check("budget resets each month", $spend["usd"], 0.0);
+
+// ---- Track merging
+$p = function ($ts) { return [0, 0, 0, 0, 0, $ts]; };
+check("merges in time order without near-duplicates", array_column(Tracker::merge([$p(100), $p(200)], [$p(205), $p(150)]), 5), [100, 150, 200]);
+
+// ---- Whole-page output, using a stored roster so nothing is fetched
+$page = function (array $sectors, int $now) use ($roster) {
+    $tracker = new Tracker([], ["weather" => [], "roster" => $roster, "sectors" => $sectors], $now);
+    return $tracker->output();
+};
+$key = "2028-12-30:EZY3468:SSH";
+check("waiting", $page([$key => ["flight" => $flight()]], $t - 3600)["mode"], "waiting");
+$out = $page([$key => ["flight" => $flight($airborne), "track" => [[15.0, 42.0, 36000, 440, 310, $t + 9000]]]], $t + 9000);
+check("flying", [$out["mode"], $out["active"], $out["sectors"][0]["progress"] > 30], ["flying", $key, true]);
+$out = $page([$key => ["flight" => $flight($airborne)]], strtotime("2028-12-31 00:20"));
+check("flight past midnight stays on the board", [$out["today"], $out["mode"]], ["2028-12-31", "flying"]);
+$out = $page([$key => ["flight" => $flight($airborne + ["on" => $t + 21600, "in" => $t + 22000])]], $t + 22100);
+check("arrived before the next day's duties", $out["mode"], "off");
+check("day off shows the next duty", $page([], strtotime("2029-02-01 12:00"))["next_duty"]["date"], "2029-02-05");
+check("standby", $page([], strtotime("2029-02-21 12:00"))["mode"], "standby");
+check("only the next duty is published", strpos(json_encode($page([], $t)), "2029-02-11"), false);
+
+echo $failures ? "\n$failures failed\n" : "\nAll passed\n";
+exit($failures ? 1 : 0);

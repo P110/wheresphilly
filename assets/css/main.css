@@ -1,282 +1,351 @@
 /* Where's Philly Dashboard
- * -- Created: 5/1/2024 --
+ * Full-height map with a details panel: beside it on wide screens, below it on phones.
  *
  * Contents:
  *  + Root Variables
- *  + Default Styles
- *  + Columns
- *  + Objects
+ *  + Page Layout
+ *  + Masthead
+ *  + Flight Card
+ *  + Flight Details
+ *  + Sector Lists
  *  + Status Indicators
+ *  + Map Objects
  */
 
 /* ================
  * Root Variables
  * ================ */
-:root{
-    --rounding              : 10px;
-    --accent                : #696;
-    --background            : #eee;
-    --content-background    : #fff;
-    --input-background      : 238, 238, 238;
-    --content-text          : #000;
-    --subtext-opacity       : 0.7;
-}
-
-/*@media (prefers-color-scheme:dark) {*/
-    :root{
-        --background            : #0e0e0e;
-        --content-background    : #242428;
-        --input-background      : 14, 14, 14;
-        --content-text          : #eee;
-        --subtext-opacity       : 0.7;
-        --shadow-colour         : 10, 11, 12;
-    }
-/*}*/
-
-/* ================
- * Default Styles
- * ================ */
-body, html {
-    width:100%;
-    height:100vh;
-    margin:0;
-    padding:0;
-    background: var(--background);
-    color: var(--content-text);
-    font-family: sans-serif;
-    display:flex;
-    flex-wrap:wrap;
-}
-
-._centre {
-    text-align:center;
-}
-
-.break {
-    width:100%;
+:root {
+    --night      : #101a2c;
+    --raised     : #1a2740;
+    --line       : #2e3d5b;
+    --text       : #f3f1ec;
+    --subtext    : #a9b4c8;
+    --orange     : #ff7a1a;
+    --wally      : #d8262f;
+    --good       : #6fd08c;
+    --warn       : #ffc14d;
+    --bad        : #ff8a80;
+    --display    : 'Varela Round', 'Trebuchet MS', sans-serif;
+    --body       : 'Lato', system-ui, sans-serif;
+    --mono       : 'Overpass Mono', ui-monospace, monospace;
+    --stripes    : repeating-linear-gradient(90deg, var(--wally) 0 18px, #fff 18px 36px);
+    color-scheme : dark;
 }
 
 /* ================
- * Columns
+ * Page Layout
  * ================ */
-.column {
-    display:inline-flex;
-    height:calc(100% - 20px);
-    padding:10px;
-    align-items:flex-start;
-    align-content:flex-start;
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+    margin: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 420px;
+    background: var(--night);
+    color: var(--text);
+    font: 16px/1.45 var(--body);
 }
 
-.column._50 {
-    flex-basis:calc(50% - 20px);
-    min-width:400px;
-    flex-grow:1;
+h1, h2, p { margin: 0; }
+[hidden] { display: none !important; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+
+.map_area { position: relative; min-height: 0; }
+#map { position: absolute; inset: 0; }
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-height: 0;
+    padding: 0 20px 20px;
+    overflow-y: auto;
 }
 
-.column._75 {
-    flex-basis:calc(75% - 20px);
-    min-width:400px;
-    flex-grow:1;
+.panel h2 {
+    margin-bottom: 8px;
+    font: 400 18px/1.3 var(--display);
 }
 
-.column._25 {
-    flex-basis:calc(25% - 20px);
-    min-width:400px;
-    flex-grow:1;
+.stale {
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--warn);
+    color: #2b1d00;
 }
 
-@media (max-width:840px) {
-    .column {
-        max-height: 50%;
-    }
+footer {
+    margin-top: auto;
+    color: var(--subtext);
+    font-size: 13px;
+}
+
+@media (max-width: 860px) {
+    html, body { height: auto; }
+    body { display: block; }
+    .map_area { height: 48vh; height: 48svh; min-height: 280px; }
+    .panel { overflow: visible; padding: 0 16px max(20px, env(safe-area-inset-bottom)); }
 }
 
 /* ================
- * Objects
+ * Masthead
  * ================ */
-.map {
-    width:100%;
-    height:100%;
-    border-radius: var(--rounding);
-    background: var(--content-background);
-    transition:opacity 0.5s;
-    opacity:0;
+.masthead {
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+    margin: 0 -20px;
+    padding: 18px 20px 0;
+    border-bottom: 8px solid;
+    border-image: var(--stripes) 8;
+    background: var(--raised);
 }
 
-.card {
-    background: var(--content-background);
-    display: inline-flex;
-    border-radius: var(--rounding);
-    padding: 15px;
-    margin:10px;
-    flex-wrap:wrap;
-    box-shadow:0 0 7px 0 rgba(var(--shadow-colour), 0.31);
-    overflow:hidden;
+.masthead img { flex: none; display: block; }
+.masthead > div { padding-bottom: 14px; min-width: 0; }
+.masthead h1 { color: var(--subtext); font: 400 15px/1.3 var(--display); }
+
+#answer {
+    font: 400 23px/1.2 var(--display);
+    text-wrap: balance;
 }
 
-.card.parcel.summary {
-    flex-basis: calc(50% - 50px);
-    flex-grow:1;
-    min-width:250px;
-    justify-content:center;
+#answer_detail { margin-top: 4px; color: var(--subtext); }
+#answer_detail:empty { display: none; }
+
+@media (max-width: 860px) {
+    .masthead { margin: 0 -16px; padding: 14px 16px 0; }
 }
 
-.statbox {
-    background: var(--background);
-    border-radius: 10px;
-    padding: 10px;
-    flex-grow: 1;
-    text-align: center;
+/* ================
+ * Flight Card
+ * ================ */
+#flight { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+
+.card { overflow: hidden; border-radius: 12px; background: var(--raised); }
+.card figure { position: relative; margin: 0; }
+.card figure img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+
+.card figcaption {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    padding: 2px 8px;
+    border-top-left-radius: 6px;
+    background: rgb(16 26 44 / 0.8);
+    font-size: 12px;
 }
 
-.progress_bar {
-    margin: 0 10px;
-    position: relative;
-    background: var(--background);
-    height: 5px;
-    border-radius: 50px;
+.card_body { display: grid; gap: 16px; padding: 16px; }
+
+.flight_title { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; }
+.flight_title strong { font: 700 20px/1.3 var(--mono); }
+.flight_status { grid-area: 1 / 2 / 3; }
+
+.route { display: flex; align-items: center; gap: 14px; }
+.route b { font: 700 32px/1 var(--mono); }
+
+.progress { position: relative; flex: 1; height: 4px; border-radius: 4px; background: var(--line); }
+.progress i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--orange); }
+.progress img { position: absolute; top: 50%; width: 30px; transform: translate(-50%, -50%) rotate(90deg); }
+
+.ends { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.ends div:last-child { text-align: right; }
+.ends span { display: block; font-size: 14px; }
+.ends span:not([class]) { color: var(--subtext); }
+.ends span:empty { display: none; }
+.ends strong { font: 700 22px/1.3 var(--mono); }
+
+.quiet { color: var(--subtext); font-size: 14px; }
+.remaining:empty { display: none; }
+
+/* ================
+ * Flight Details
+ * ================ */
+.block h2 small { margin-left: 6px; color: var(--subtext); font: 400 14px var(--body); }
+.block h3 { margin: 16px 0 4px; font: 700 15px/1.4 var(--body); }
+
+.instruments {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    margin: 0;
     overflow: hidden;
+    border-radius: 12px;
+    background: var(--raised);
 }
 
-.progress_bar_interior {
+.instruments div { padding: 10px 14px; background: var(--raised); box-shadow: 0 0 0 1px var(--line); }
+.instruments div[data-stat="Position"] { grid-column: 1 / -1; }
+.instruments dt { color: var(--subtext); font-size: 14px; }
+.instruments dd { margin: 0; font: 600 17px/1.4 var(--mono); }
+
+#charts { touch-action: pan-y; }
+.chart { margin: 0 0 14px; }
+.chart figcaption { display: flex; justify-content: space-between; color: var(--subtext); font-size: 14px; }
+.chart output { color: var(--text); font: 600 14px/1.5 var(--mono); }
+.chart svg { display: block; overflow: visible; }
+.chart text { fill: var(--subtext); font: 12px var(--body); }
+.chart .grid { stroke: var(--line); }
+.chart .axis { stroke: var(--subtext); stroke-opacity: 0.5; }
+.chart .area { fill: var(--orange); fill-opacity: 0.12; }
+.chart .line { fill: none; stroke: var(--orange); stroke-width: 2; stroke-linejoin: round; }
+.chart .cursor { stroke: var(--text); stroke-opacity: 0.6; }
+.chart .dot { fill: var(--orange); stroke: var(--night); stroke-width: 2; }
+.chart_times { display: flex; justify-content: space-between; margin-top: -8px; color: var(--subtext); font-size: 12px; }
+
+.timeline { margin: 0; padding: 0; list-style: none; }
+
+.timeline li {
+    position: relative;
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: baseline;
+    padding: 7px 0 7px 24px;
+    color: var(--subtext);
+}
+
+.timeline li::before {
+    content: "";
     position: absolute;
-    top: 0;
-    left: 0;
+    z-index: 1;
+    left: 2px;
+    top: 13px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--subtext);
+    border-radius: 50%;
+    background: var(--night);
+}
+
+.timeline li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 7px;
+    top: 19px;
     height: 100%;
-    background: #75C41D;
+    width: 2px;
+    background: var(--line);
 }
 
-.title {
-    margin-bottom: -5px;
-    font-family: 'Overpass Mono', sans-serif;
-    font-weight: 700;
-    font-size: 25px;
-}
+.timeline .past { color: var(--text); }
+.timeline .past::before { border-color: var(--orange); background: var(--orange); }
+.timeline time { font: 600 16px/1.4 var(--mono); }
+.timeline small { color: var(--subtext); font-size: 14px; }
+.timeline span small { display: block; }
 
-.title_container {
-    display: flex;
-    width: 100%;
-    align-items: center;
-}
+.weather { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.weather b { font: 600 18px/1.3 var(--mono); }
 
-.card .title {
-    font-size:20px;
-    flex-grow:1;
-}
+details { color: var(--subtext); font-size: 14px; }
+summary { padding: 4px 0; cursor: pointer; }
+code { display: block; color: var(--text); font: 600 13px/1.5 var(--mono); overflow-wrap: anywhere; }
 
-.addPackage .button {
-    border-radius: calc(var(--rounding)*0.7);
-    background:#4c7ff1;
-    color:#fff;
-    cursor:pointer;
-    margin:7px;
-}
+.facts { margin: 0; }
+.facts div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--line); }
+.facts dt { color: var(--subtext); }
+.facts dd { margin: 0; text-align: right; }
 
-.addPackage input, .addPackage select {
-    background: rgb(var(--input-background));
-    border:0;
-    padding: 10px 15px;
-    color: var(--content-text);
-}
-
-.map_marker {
-    width: 60px;
-    height: 60px;
-}
-
-.mapboxgl-popup-anchor-bottom .mapboxgl-popup-tip, .mapboxgl-popup {
-    background: transparent !important;
-    pointer-events: none;
-    border-top-color: transparent !important;
-}
-
-.mapboxgl-popup-content {
-    text-align: center;
-    color: #fc8002;
-    font-weight:bold;
-    font-size:25px;
-    box-shadow:none !important;
-    font-family:'Lato', sans-serif;
-    background: transparent !important;
-    pointer-events: none !important;
-    text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff;
-}
+.legs { margin: 0; padding: 0; list-style: none; }
+.legs li { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 5px 0; color: var(--subtext); }
+.legs .mine { color: var(--text); }
+.legs time { font: 600 15px/1.4 var(--mono); }
+.code { color: var(--subtext); font: 600 14px/1.4 var(--mono); }
 
 /* ================
- * Parcel Summary
+ * Sector Lists
  * ================ */
-.card.parcel.summary .package_image {
-    width: 40px;
-    height: 40px;
-    border-radius: calc(var(--rounding) * 0.8);
-    margin-right: 10px;
+.sectors { margin: 0; padding: 0; list-style: none; }
+
+.sectors li {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    align-items: baseline;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
 }
 
-.card.parcel.summary .descriptor_block {
-    display: inline-flex;
-    align-items: center;
-    flex-grow: 1;
-}
-
-.card.parcel.summary .status_block {
-    display: flex;
-    align-items: center;
-}
-
-.card.parcel.summary .status_block .status_text {
-    margin-top: -4.5px;font-family: 'Lato', sans-serif;
-    text-align:right;
-}
-
-.tracking_event {
-    display: flex;
-    align-items: center;
-    flex-grow: 2;
-    background: var(--background);
-    padding: 7px;
-    position: relative;
-    border-radius: calc(var(--rounding) * 0.8);
-    margin: 10px 0;
-    min-height:30px;
-}
-
-.tracking_event .event_line1 {
-    font-weight: bold;
-    font-family: Lato, sans-serif;
-}
-
-.tracking_event .event_line2 {
-    opacity:var(--subtext-opacity);
-}
-
-.tracking_event .courier {
-    position: absolute;
-    right: 10px;
-    border-radius: calc(var(--rounding) * 0.6);
-    width: 35px;
-}
+.sectors time { font: 600 16px/1.4 var(--mono); }
+.sectors .detail { grid-column: 2 / -1; color: var(--subtext); font-size: 14px; }
 
 /* ================
  * Status Indicators
  * ================ */
 .status {
-    margin-left: auto;
-    text-transform: uppercase;
-    border-radius: 5px;
-    padding: 3px 12px 0 12px;
-    font-size: 15px;
-    font-weight: bold;
-    font-family: 'Overpass Mono', sans-serif;
+    padding: 2px 10px;
+    border-radius: 20px;
+    background: var(--line);
+    color: var(--text);
+    font-size: 14px;
+    white-space: nowrap;
 }
 
-span.green { color: #77933c; }
-.status.green { background: #77933c; }
+.status.moving { background: var(--orange); color: #241000; }
+.status.done { background: #24513a; color: #d4f7df; }
+.status.problem { background: #6b1f26; color: #ffe1de; }
 
-span.red { color:#ff4242; }
-.status.red { background: #ff4242; }
+.early { color: var(--good); }
+.late { color: var(--warn); }
+.very_late { color: var(--bad); }
 
-span.blue { color:#42e5ff; }
-.status.blue { background: #2975ff; }
+/* ================
+ * Map Objects
+ * ================ */
 
-span.yellow { color:#ef8a04; }
-.status.yellow { background: #ef8a04; }
+/* Markers are redrawn as he moves, which would lose a touch that began on one */
+.plane_marker, .philly_marker, .airport_marker { pointer-events: none; }
+
+.plane_marker {
+    width: 58px;
+    height: 62px;
+    background: url(../img/aircraft.png) center / contain no-repeat;
+    filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.6));
+}
+
+.philly_marker {
+    width: 76px;
+    height: 76px;
+    padding: 5px;
+    border-radius: 50%;
+    background: var(--stripes);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.5);
+}
+
+.philly_marker::before {
+    content: "";
+    display: block;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--raised) url(../img/philly_square.png) center 4px / 94% no-repeat;
+}
+
+.airport_marker {
+    padding: 1px 7px;
+    border-radius: 6px;
+    background: var(--night);
+    border: 1px solid var(--subtext);
+    color: var(--text);
+    font: 700 13px/1.5 var(--mono);
+}
+
+#view_toggle {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: var(--night);
+    color: var(--text);
+    font: 700 15px var(--body);
+    cursor: pointer;
+}
+
+#view_toggle:hover { background: var(--raised); }

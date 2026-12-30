@@ -1,3 +1,7 @@
 /flight_data.json
 /aircraft_data.json
+/live.json
+/tracker_state.php
+/*.lock
+/tmp_*
 /vendor
