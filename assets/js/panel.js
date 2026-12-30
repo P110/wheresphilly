@@ -321,7 +321,7 @@ function drawFreshness(sector) {
     const point = latestPosition();
     const positionAge = point ? now() - point.time : 0;
     const airborne = sector && livePhase(sector) === "airborne";
-    if (point) { slot("age", `${ago(positionAge)}${point.source ? ` from ${point.source}` : ""}`); }
+    if (point) { slot("age", ago(positionAge)); }
 
     let warning = "";
     if (age > DATA_STALE_S) { warning = `Updates have stopped. This is from ${ago(age)}.`; }
