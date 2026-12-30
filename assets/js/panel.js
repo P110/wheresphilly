@@ -61,39 +61,20 @@ function answer() {
     }
 }
 
-/** The frosted card shown over the map whenever he isn't on a flight. */
-function drawIdle(headline, detail) {
-    const idle = data.active === null;
-    document.body.classList.toggle("idle", idle);
-    if (!idle) { return; }
-
+/** Philly in front of the frosted map, whenever he isn't on a flight. */
+function drawIdle() {
+    document.body.classList.toggle("idle", data.active === null);
     const next = nextRoster();
-    if ($("idle_answer").textContent !== headline) { $("idle_answer").textContent = headline; }
-    // While he's waiting to leave, the next roster below already says where to and when
-    $("idle_detail").textContent = data.mode === "waiting" && !waking ? "" : detail;
-    $("idle_next").innerHTML = next
-        ? `<strong>Next roster: ${next.when}</strong>${escapeHtml(next.what)}`
-        : "<strong>Nothing else on his roster yet</strong>";
+    $("idle_next").textContent = next ? `Next roster: ${next}` : "Nothing else on his roster yet";
 }
 
-/** What he's doing next: the rest of today's flights, or the next day he's working. */
+/** When he's next working: his next flight today, or the next day on his roster. */
 function nextRoster() {
-    const position = data.sectors.findIndex((sector) => sector.key === data.upcoming);
-    if (position >= 0) {
-        const flights = data.sectors.slice(position);
-        const time = best(flights[0].dep) ? clock(best(flights[0].dep)) : flights[0].start;
-        return {when: `today${time ? ` at ${time}` : ""}`, what: journey(flights)};
-    }
-    if (!data.next_duty) { return null; }
-    const {date, duties} = data.next_duty;
-    const [first] = duties;
-    const time = !first.start ? "" : first.end ? `, ${first.start} to ${first.end}` : ` at ${first.start}`;
-    const flights = duties.filter((duty) => duty.kind === "flight");
-    return {when: day(date) + time, what: first.kind === "flight" ? journey(flights) : first.label};
+    const sector = data.sectors.find((s) => s.key === data.upcoming);
+    const time = sector ? (best(sector.dep) ? clock(best(sector.dep)) : sector.start) : data.next_duty?.duties[0].start;
+    if (!sector && !data.next_duty) { return null; }
+    return (sector ? "today" : day(data.next_duty.date)) + (time ? ` at ${time}` : "");
 }
-
-/** A day's flights as one line: Liverpool → Jersey → Liverpool. */
-const journey = (flights) => [flights[0].origin.name, ...flights.map((flight) => flight.destination.name)].join(" → ");
 
 /** A flight that should have left but hasn't is late, whatever the last estimate said. */
 const overdue = (sector) => sector.phase === "scheduled" && now() - best(sector.dep) >= 5 * 60;
@@ -270,9 +251,8 @@ function drawLive() {
     const [headline, detail] = answer();
     if ($("answer").textContent !== headline) { $("answer").textContent = headline; }
     // What's on screen could be hours old when nobody has been watching
-    const checking = waking && data.status_due ? "Checking for the latest…" : "";
-    $("answer_detail").textContent = checking || detail;
-    drawIdle(headline, checking || detail);
+    $("answer_detail").textContent = waking && data.status_due ? "Checking for the latest…" : detail;
+    drawIdle();
     drawFreshness(sector);
     if (!sector) { return; }
 
@@ -371,8 +351,22 @@ function drawLists() {
     const next = data.next_duty;
     $("next_duty").hidden = !next;
     if (next) {
-        $("next_duty").innerHTML = `<h2>Next: ${day(next.date)}</h2><ul class="sectors">${next.duties.map(dutyRow).join("")}</ul>`;
+        $("next_duty").innerHTML = `
+            <h2>${data.active || data.upcoming ? "After today" : "Next roster"}</h2>
+            <div class="card roster"><div class="card_body">${rosterDay(next)}</div></div>`;
     }
+}
+
+function rosterDay({date, duties}) {
+    const title = `<p class="roster_day">${day(date)}</p>`;
+    const [duty] = duties;
+    // One long duty, such as a standby, is drawn like a flight's route but with its hours
+    if (duties.length === 1 && duty.kind !== "flight" && duty.start && duty.end) {
+        return `
+            <div>${title}<p class="quiet">${escapeHtml(duty.label)}</p></div>
+            <div class="route"><b>${duty.start}</b><div class="progress"></div><b>${duty.end}</b></div>`;
+    }
+    return `${title}<ul class="sectors">${duties.map(dutyRow).join("")}</ul>`;
 }
 
 function sectorRow(sector) {
@@ -400,6 +394,7 @@ function dutyRow(duty) {
         <li>
             <time>${duty.start ?? ""}</time>
             <span>${escapeHtml(duty.origin.name)} to ${escapeHtml(duty.destination.name)}</span>
-            <span class="code">${escapeHtml(duty.code)}</span>
+            <span></span>
+            <span class="detail code">${escapeHtml(duty.code)}</span>
         </li>`;
 }

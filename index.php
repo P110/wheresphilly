@@ -49,11 +49,9 @@ if (json_decode($data) === null) { $data = "null"; }
     <div id="map" aria-label="Map showing where Philly is"></div>
     <button id="view_toggle" type="button" hidden>Follow plane</button>
     <div id="not_flying">
-        <img src="./assets/img/philly_square.png" alt="">
         <h1>Where's Philly?</h1>
-        <p id="idle_answer" aria-live="polite"></p>
-        <p id="idle_detail"></p>
         <p id="idle_next"></p>
+        <img src="./assets/img/philly_square.png" alt="">
     </div>
 </main>
 

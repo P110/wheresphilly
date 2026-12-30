@@ -94,20 +94,19 @@ footer {
 
 /* ================
  * Not Flying
- * Frosted over the map, in place of the masthead
+ * Kept plain: Philly standing in front of the frosted map. The details are in the panel.
  * ================ */
 #not_flying {
     position: absolute;
-    z-index: 5;
+    z-index: 1; /* under the map's credits, which have to stay readable */
     inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    padding: 20px;
-    background: rgb(0 0 0 / 0.45);
-    -webkit-backdrop-filter: blur(5px);
-    backdrop-filter: blur(5px);
+    padding: 0 20px;
+    background: rgb(26 39 64 / 0.6);
+    -webkit-backdrop-filter: blur(12px) brightness(1.7);
+    backdrop-filter: blur(12px) brightness(1.7);
     text-align: center;
     visibility: hidden;
     opacity: 0;
@@ -115,24 +114,29 @@ footer {
 }
 
 .idle #not_flying { visibility: visible; opacity: 1; }
-.idle .masthead { display: none; }
-.idle .panel { padding-top: 20px; }
+#not_flying h1 { margin-top: auto; font: 400 clamp(32px, 4.4vw, 56px)/1.15 var(--display); }
+#idle_next { margin-top: 8px; font-size: clamp(17px, 1.5vw, 20px); text-wrap: balance; }
 
-#not_flying img { height: 400px; max-height: 42%; margin-bottom: 20px; }
-#not_flying h1 { font: 400 45px/1.2 var(--display); }
-#not_flying p { text-wrap: balance; }
-#not_flying p:empty { display: none; }
-#idle_answer { margin-top: 4px; font-size: 20px; }
-#idle_next { margin-top: 18px; font-size: 18px; }
-#idle_next strong { display: block; font: 400 22px/1.4 var(--display); }
+/* Fills what's left under the words, with his jacket on the bottom edge */
+#not_flying img {
+    flex: 0 1 min(400px, 54%);
+    min-height: 0;
+    max-width: 100%;
+    margin-top: auto;
+    object-fit: contain;
+    object-position: bottom;
+}
+
+/* He's already on the map, so the masthead is only the headline */
+.idle .masthead { border: 0; background: none; }
+.idle .masthead img, .idle .masthead h1 { display: none; }
+.idle .masthead > div { padding-bottom: 0; }
 
 @media (max-width: 860px) {
-    #not_flying { padding: 12px 16px; }
-    #not_flying img { margin-bottom: 8px; }
-    #not_flying h1 { font-size: 30px; }
-    #idle_answer, #idle_next { font-size: 16px; }
-    #idle_next { margin-top: 8px; }
-    #idle_next strong { font-size: 18px; }
+    #not_flying { border-bottom: 8px solid; border-image: var(--stripes) 8; }
+    /* Clear of the stripes, and room for the Mapbox logo beside his shoulder */
+    .idle [class*="mapboxgl-ctrl-bottom"] { bottom: 8px; }
+    #not_flying img { max-width: calc(100vw - 184px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -321,6 +325,11 @@ code { display: block; color: var(--text); font: 600 13px/1.5 var(--mono); overf
 
 .sectors time { font: 600 16px/1.4 var(--mono); }
 .sectors .detail { grid-column: 2 / -1; color: var(--subtext); font-size: 14px; }
+
+/* The next day he's working */
+.roster_day { font: 400 20px/1.3 var(--display); }
+.roster .progress { height: 2px; }
+.roster .sectors li:last-child { padding-bottom: 0; }
 
 /* ================
  * Status Indicators
