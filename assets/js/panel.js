@@ -57,7 +57,7 @@ function answer() {
         case "other":
             return [duty.label, duty.start && duty.end ? `${duty.start} to ${duty.end}` : ""];
         default:
-            return ["Not flying today", place ? `Last seen at ${place}` : ""];
+            return ["Not flying today", ""];
     }
 }
 

@@ -72,11 +72,7 @@ if (json_decode($data) === null) { $data = "null"; }
 
     <footer>
         <p id="updated"></p>
-        <p>All times are UK time. Flight data from <a href="https://www.flightaware.com">FlightAware</a>,
-            live positions from <a href="https://adsb.fi">adsb.fi</a> and
-            <a href="https://www.adsb.lol">adsb.lol</a>
-            (<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>),
-            weather from <a href="https://aviationweather.gov">aviationweather.gov</a>.</p>
+        <p>All times are UK time.</p>
     </footer>
 </aside>
 

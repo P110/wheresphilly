@@ -26,6 +26,8 @@ function initialiseMap() {
             projection: "mercator",
             bounds: [[-11, 35], [20, 60]],
             accessToken: MAP_TOKEN,
+            // Both ask to be credited wherever their positions are shown
+            customAttribution: ['<a href="https://adsb.fi">adsb.fi</a>', '<a href="https://www.adsb.lol">adsb.lol</a>'],
             dragRotate: false,
             pitchWithRotate: false,
         });
@@ -63,13 +65,6 @@ function drawMap() {
     const point = latestPosition();
     const ends = active ? [sector.origin, sector.destination].filter(located) : [];
 
-    // The filed route when there is one, otherwise the shortest path
-    const waypoints = active ? sector.waypoints : [];
-    const planned = waypoints.length > 1 ? waypoints.map(([lon, lat]) => [lon, lat]) : ends.length === 2 ? greatCircle(...ends) : [];
-    map.getSource("route").setData(lineString(planned));
-    map.getSource("waypoints").setData(collection(waypoints.map(([lon, lat, name]) => (
-        {type: "Feature", properties: {name}, geometry: {type: "Point", coordinates: [lon, lat]}}))));
-
     const trail = active ? fullTrail(sector) : [];
     map.getSource("track").setData(collection(trail.slice(1).map((p, i) => (
         lineString([[trail[i][0], trail[i][1]], [p[0], p[1]]], {altitude: p[2]})))));
@@ -92,6 +87,7 @@ function drawMap() {
     phillyMarker = placeMarker(phillyMarker, "philly_marker", located(resting) ? [resting.lon, resting.lat] : null);
     if (planeMarker && point.heading != null) { planeMarker.setRotation(point.heading); }
     $("view_toggle").hidden = !showPlane;
+    drawRoute();
 
     // Only re-frame when the situation changes, so it never fights someone exploring the map
     const view = `${data.active}|${showPlane}|${data.last_seen ? data.last_seen.code : ""}`;
@@ -99,6 +95,35 @@ function drawMap() {
         framedView = view;
         frameMap();
     }
+}
+
+/** The dotted line: the whole route until he takes off, then only what's left of it. */
+function drawRoute() {
+    const sector = featuredSector();
+    const phase = data.active === null ? null : livePhase(sector);
+    const point = latestPosition();
+    let start = null, waypoints = [];
+    if (phase !== null && !["landed", "arrived"].includes(phase)) {
+        start = sector.origin;
+        waypoints = sector.waypoints;
+        if (phase === "airborne" && point && located(sector.destination)) {
+            const [lon, lat] = shownPosition ?? estimatedPosition(point);
+            start = {lon, lat};
+            const left = distanceNm(start, sector.destination);
+            waypoints = waypoints.filter(([lon, lat]) => distanceNm({lon, lat}, sector.destination) < left);
+        }
+    }
+
+    // The filed route when there is one, otherwise the shortest path
+    const ends = start ? [start, sector.destination].filter(located) : [];
+    let line = ends.length === 2 ? greatCircle(...ends) : [];
+    if (waypoints.length && line.length) {
+        line = [line[0], ...waypoints.map(([lon, lat]) => [lon, lat]), line[line.length - 1]];
+    }
+    // Drawn from the far end, so the dots stay put as the plane reaches them
+    map.getSource("route").setData(line.length ? lineString(line.reverse()) : collection([]));
+    map.getSource("waypoints").setData(collection(waypoints.map(([lon, lat, name]) => (
+        {type: "Feature", properties: {name}, geometry: {type: "Point", coordinates: [lon, lat]}}))));
 }
 
 function placeMarker(marker, className, position) {
@@ -211,6 +236,7 @@ function movePlane() {
     planeMarker.setLngLat(shownPosition);
     const last = fullTrail(featuredSector()).pop();
     map.getSource("track_tip").setData(last ? lineString([[last[0], last[1]], shownPosition], {altitude: point.altitude}) : collection([]));
+    drawRoute();
     keepCentred();
 }
 
