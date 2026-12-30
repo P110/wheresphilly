@@ -44,7 +44,9 @@ function initialiseMap() {
         // One hue, brighter with height, so climbs and descents show on the trail
         const byAltitude = ["interpolate", ["linear"], ["get", "altitude"], 0, "#9c4a10", 15000, "#ff7a1a", 38000, "#ffd2ab"];
         const dotted = {"line-color": "#a9b4c8", "line-width": 2, "line-dasharray": [1, 3]};
-        ["route", "gaps", "waypoints", "track", "track_tip"].forEach((id) => map.addSource(id, {type: "geojson", data: collection([])}));
+        ["route", "gaps", "waypoints", "track", "track_tip"].forEach((id) => (
+            // The trail is lots of short pieces, which Mapbox would drop when zoomed out if it simplified them
+            map.addSource(id, {type: "geojson", data: collection([]), tolerance: 0})));
         map.addLayer({id: "route", type: "line", source: "route", layout, paint: dotted});
         map.addLayer({id: "gaps", type: "line", source: "gaps", layout, paint: dotted});
         map.addLayer({id: "track", type: "line", source: "track", layout, paint: {"line-color": byAltitude, "line-width": 3}});
