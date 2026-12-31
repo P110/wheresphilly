@@ -13,6 +13,7 @@ class LiveFeed
     const FALLBACK_GAP = 60;
     const FALLBACK_DAILY = 450;
     const TRAIL_GAP = 10;
+    const TAXI_GAP = 4; // corners come up quickly on the ground, so keep every reading there
     const TRAIL_LENGTH = 180;
 
     private $directory;
@@ -43,8 +44,9 @@ class LiveFeed
         $cache["live"] = $live ?? ($recent ? $cache["live"] : null);
         if ($live !== null) {
             $last = end($cache["trail"]) ?: null;
-            if ($last === null || $live["time"] - $last[5] >= self::TRAIL_GAP) {
-                $cache["trail"][] = self::point($live);
+            $point = self::point($live);
+            if ($last === null || $live["time"] - $last[5] >= (self::taxiing($point) ? self::TAXI_GAP : self::TRAIL_GAP)) {
+                $cache["trail"][] = $point;
                 $cache["trail"] = array_slice($cache["trail"], -self::TRAIL_LENGTH);
             }
         }
@@ -124,6 +126,9 @@ class LiveFeed
     /** The compact form used for trails: [lon, lat, altitude ft, ground speed kts, heading, timestamp] */
     public static function point(array $live): array
     {
-        return [round($live["lon"], 4), round($live["lat"], 4), $live["altitude"], $live["speed"], $live["heading"], $live["time"]];
+        return [$live["lon"], $live["lat"], $live["altitude"], $live["speed"], $live["heading"], $live["time"]];
     }
+
+    /** Whether a trail point is on the ground and moving. */
+    public static function taxiing(array $point): bool { return $point[2] === 0 && $point[3] > 0; }
 }

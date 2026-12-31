@@ -134,6 +134,8 @@ check("budget resets each month", $spend["usd"], 0.0);
 // ---- Track merging
 $p = function ($ts) { return [0, 0, 0, 0, 0, $ts]; };
 check("merges in time order without near-duplicates", array_column(Tracker::merge([$p(100), $p(200)], [$p(205), $p(150)]), 5), [100, 150, 200]);
+$taxi = function ($ts) { return [0, 0, 0, 12, 0, $ts]; };
+check("keeps every reading while taxiing", array_column(Tracker::merge([$taxi(100), $taxi(105)], [$taxi(105), $taxi(110)]), 5), [100, 105, 110]);
 
 // ---- Whole-page output, using a stored roster so nothing is fetched
 $page = function (array $sectors, int $now) use ($roster) {

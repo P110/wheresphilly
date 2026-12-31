@@ -279,7 +279,7 @@ class Tracker
         $this->state["weather"]["reports"] = array_intersect_key($this->state["weather"]["reports"], array_flip($airports));
     }
 
-    /** Combines two sets of track points in time order, dropping any closer than 20 seconds. */
+    /** Combines two sets of track points in time order, dropping any closer than 20 seconds unless he's taxiing. */
     public static function merge(array $a, array $b): array
     {
         $points = array_merge($a, $b);
@@ -287,7 +287,7 @@ class Tracker
         $merged = [];
         foreach ($points as $point) {
             $last = end($merged);
-            if ($last === false || $point[5] - $last[5] >= 20) { $merged[] = $point; }
+            if ($last === false || $point[5] - $last[5] >= (LiveFeed::taxiing($point) ? LiveFeed::TAXI_GAP : 20)) { $merged[] = $point; }
         }
         return $merged;
     }
