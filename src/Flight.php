@@ -98,6 +98,21 @@ class Flight
     }
 
     /**
+     * When he left the ground or touched down: the first reading in the live trail to match the
+     * latest. Only looks back a few minutes, as the trail can include the aircraft's previous flight.
+     */
+    public static function changedAt(array $live, array $trail): int
+    {
+        $since = $live["time"];
+        foreach (array_reverse($trail) as $point) {
+            if ($live["time"] - $point[5] > 3 * 60) { break; }
+            if (($point[2] === 0) !== $live["ground"]) { return $since; }
+            $since = min($since, $point[5]);
+        }
+        return $live["time"];
+    }
+
+    /**
      * When he stopped at the gate, or null if he hasn't. Crews switch the transponder off there, so
      * stopping and going quiet means parked. Still transmitting could just be a queue on the
      * taxiway, so that takes longer to be sure of.

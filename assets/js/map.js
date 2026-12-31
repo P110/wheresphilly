@@ -125,7 +125,7 @@ function drawTrail(trail, sector) {
 /** The dotted line ahead of him: the whole route until he takes off, then only what's left of it. */
 function drawRoute() {
     const sector = featuredSector();
-    const phase = data.active === null ? null : livePhase(sector);
+    const phase = data.active === null ? null : sector.phase;
     const point = latestPosition();
     let start = null, waypoints = [];
     if (phase !== null && !["landed", "arrived"].includes(phase)) {
@@ -323,7 +323,7 @@ let overheadChecked = 0;
 async function lookDown() {
     const sector = featuredSector();
     const point = latestPosition();
-    if (!sector || !point || livePhase(sector) !== "airborne") { overhead = null; return; }
+    if (!sector || !point || sector.phase !== "airborne") { overhead = null; return; }
     if (Date.now() - overheadChecked < 60000) { return; }
     overheadChecked = Date.now();
     try {

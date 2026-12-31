@@ -181,7 +181,7 @@ class Tracker
         $left = $live !== null && Flight::hasLeft($live, $entry["flight"], $origin, $this->now);
         $landed = $live !== null && Flight::hasLanded($live, $entry["flight"], $this->now);
         if (($entry["seen"]["registration"] ?? null) !== $registration) { $entry["seen"] = ["registration" => $registration]; }
-        if ($left || $landed) { $entry["seen"][$left ? "off" : "on"] = $live["time"]; }
+        if ($left || $landed) { $entry["seen"][$left ? "off" : "on"] = Flight::changedAt($live, $feed["trail"]); }
         if ($left || $landed || ($live !== null && Flight::contradicts($live, $phase, $origin))) {
             $this->refreshStatuses([$duty], true);
             // FlightAware can be minutes behind, or not asked at all if nobody's watching

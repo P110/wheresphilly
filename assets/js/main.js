@@ -36,6 +36,7 @@ function receive(latest) {
     const switched = !data || latest.live_registration !== data.live_registration;
     data = latest;
     if (switched) { live = null; liveTrail = []; }
+    applySighting();
     drawPanel();
     drawMap();
     if (switched && data.live_registration) { refreshLive(); }
@@ -81,7 +82,8 @@ async function refreshLive(request = null) {
         if (latest.live) { live = latest.live; }
         liveTrail = latest.trail;
         liveChecked = latest.checked;
-        drawLive();
+        applySighting();
+        drawPanel();
         drawMap();
         lookDown().then(drawLive);
     } catch (error) {
@@ -115,12 +117,31 @@ function latestPosition() {
     return point ? {lon: point[0], lat: point[1], altitude: point[2], speed: point[3], heading: point[4], time: point[5]} : null;
 }
 
-/** Takeoff and touchdown show up in the live feed before the flight's official status changes. */
-function livePhase(sector) {
-    if (!live || sector.key !== data.active) { return sector.phase; }
-    if (sector.phase === "taxiing" && !live.ground) { return "airborne"; }
-    if (sector.phase === "airborne" && live.ground && live.time > sector.off.actual + 600) { return "landed"; }
-    return sector.phase;
+/**
+ * Takeoff and touchdown show up in the live feed up to a minute before flight_data.json has them, so
+ * bring the flight up to date with what's been seen.
+ */
+function applySighting() {
+    const sector = data.sectors.find((s) => s.key === data.active);
+    if (!live || !sector) { return; }
+    if (sector.phase === "taxiing" && !live.ground && live.time > sector.dep.actual) {
+        sector.phase = "airborne";
+        sector.off = {...sector.off, actual: changedAt()};
+    } else if (sector.phase === "airborne" && live.ground && live.time > sector.off.actual + 600) {
+        sector.phase = "landed";
+        sector.on = {...sector.on, actual: changedAt()};
+    }
+}
+
+/** When he left the ground or touched down: the first reading to match the latest. As Flight::changedAt(). */
+function changedAt() {
+    let since = live.time;
+    for (const point of [...liveTrail].reverse()) {
+        if (live.time - point[5] > 180) { break; }
+        if ((point[2] === 0) !== live.ground) { return since; }
+        since = Math.min(since, point[5]);
+    }
+    return live.time;
 }
 
 /** The recorded trail plus anything newer from the live feed. */

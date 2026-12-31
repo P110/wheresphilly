@@ -38,7 +38,7 @@ function answer() {
         case "flying": {
             const to = sector.destination.name;
             const arrival = best(sector.arr);
-            const phase = livePhase(sector);
+            const phase = sector.phase;
             if (phase === "taxiing") { return [`Taxiing out at ${sector.origin.name}`, `Heading to ${to}`]; }
             if (phase === "landed") { return [`Just landed at ${to}`, "Taxiing to the gate"]; }
             const landing = arrival > now() ? `arriving in ${duration(arrival - now())}` : "arriving any minute";
@@ -90,7 +90,7 @@ function pill(sector) {
         cancelled: ["problem", "Cancelled"],
         unlisted: ["", "Rostered"],
         unknown: ["", "No recent data"],
-    }[livePhase(sector)];
+    }[sector.phase];
     return `<span class="status ${style}">${text}</span>`;
 }
 
@@ -266,7 +266,7 @@ function drawLive() {
 }
 
 function drawProgress(sector) {
-    const phase = livePhase(sector);
+    const phase = sector.phase;
     const point = latestPosition();
     let progress = ["landed", "arrived"].includes(phase) ? 100 : sector.progress;
     let remaining = "";
@@ -320,7 +320,7 @@ function drawFreshness(sector) {
     const rosterAge = now() - data.rosterUpdate;
     const point = latestPosition();
     const positionAge = point ? now() - point.time : 0;
-    const airborne = sector && livePhase(sector) === "airborne";
+    const airborne = sector && sector.phase === "airborne";
     if (point) { slot("age", ago(positionAge)); }
 
     let warning = "";
