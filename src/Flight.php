@@ -30,7 +30,8 @@ class Flight
             case "unknown":
                 return $now < self::departure($flight) + 12 * 3600 ? 3600 : null;
             case "airborne":
-                return self::landing($flight) - $now <= 20 * 60 ? 5 * 60 : 15 * 60;
+                // Keep asking until FlightAware has caught up with a takeoff the live feed saw first
+                return !empty($flight["sighted"]) || self::landing($flight) - $now <= 20 * 60 ? 5 * 60 : 15 * 60;
             case "taxiing":
             case "landed":
                 return 5 * 60;
@@ -40,7 +41,8 @@ class Flight
             // Sleep until three hours before departure, but no more than four hours at a time
             return min(4 * 3600, max(1800, $wait - 3 * 3600));
         }
-        return $wait > 40 * 60 ? 40 * 60 : 10 * 60;
+        if ($wait > 40 * 60) { return 40 * 60; }
+        return $wait > 0 ? 10 * 60 : 5 * 60;
     }
 
     /** Whether live positions are useful: while moving, and as the aircraft gets ready beforehand. */
@@ -73,6 +75,52 @@ class Flight
                     && self::distance($live["lat"], $live["lon"], $from["lat"], $from["lon"]) < 60;
         }
         return false;
+    }
+
+    /**
+     * Whether the live feed shows this flight, and not the aircraft's previous one, in the air. The
+     * callsign settles it. Without one, he must be climbing away at about the right time.
+     */
+    public static function hasLeft(array $live, array $flight, array $from, int $now): bool
+    {
+        if ($live["ground"]) { return false; }
+        $phase = self::phase($flight, $now);
+        if ($phase === "taxiing") { return true; }
+        if ($phase !== "scheduled") { return false; }
+        if (!empty($flight["callsign"]) && !empty($live["callsign"])) { return $flight["callsign"] === $live["callsign"]; }
+        return $now >= self::departure($flight) - 15 * 60 && self::contradicts($live, $phase, $from);
+    }
+
+    /** Fills in a takeoff seen on the live feed until FlightAware reports its own. */
+    public static function withSighting(?array $flight, ?array $seen): ?array
+    {
+        if (!$flight || !$seen || $flight["off"]["actual"] || $flight["registration"] !== $seen["registration"]) { return $flight; }
+        $flight["off"]["actual"] = $seen["time"];
+        $flight["sighted"] = true;
+        return $flight;
+    }
+
+    /**
+     * Replaces an arrival estimate that doesn't fit where the aircraft is. Only for the last 300 nm:
+     * further out, FlightAware knows more about the winds and route than distance and speed can say.
+     * @param array $point the latest track point
+     */
+    public static function correctArrival(array $flight, array $point, array $to): array
+    {
+        $left = self::distance($point[1], $point[0], $to["lat"], $to["lon"]);
+        if ($left > 300) { return $flight; }
+
+        // The last 100 nm average about 270 kts with the descent and approach, plus a little for the turns
+        $seconds = 120 + 3600 * (min($left, 100) / 270 + max(0, $left - 100) / max(350, $point[3]));
+        $expected = (int) round($point[5] + $seconds);
+
+        $on = $flight["on"]["estimated"];
+        $in = $flight["in"]["estimated"];
+        $taxi = $on && $in ? min(15 * 60, max(3 * 60, $in - $on)) : 5 * 60;
+        $wrong = !$on || abs($on - $expected) > 3 * 60 + 0.1 * $seconds;
+        if ($wrong) { $on = $flight["on"]["estimated"] = $expected; }
+        if ($wrong || !$in || $in < $on + 60) { $flight["in"]["estimated"] = $on + $taxi; }
+        return $flight;
     }
 
     public static function departure(array $flight): int

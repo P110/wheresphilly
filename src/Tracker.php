@@ -157,6 +157,7 @@ class Tracker
                 }
                 // Keep the last known details if the flight briefly vanishes from the listing
                 $entry["flight"] = $flight ?? $entry["flight"];
+                $entry = $this->refine($entry, $duty);
                 unset($this->state["errors"]["status"]);
                 $this->log[] = "{$duty['code']} status: " . Flight::phase($entry["flight"], $this->now);
             });
@@ -170,12 +171,19 @@ class Tracker
         $entry = &$this->state["sectors"][$duty["key"]];
         if (!Flight::wantsPosition($entry["flight"] ?? null, $this->now)) { return; }
 
-        $feed = $this->feed->get($entry["flight"]["registration"]);
+        $registration = $entry["flight"]["registration"];
+        $feed = $this->feed->get($registration);
+        $live = $feed["live"];
 
         // Seeing him take off or land is a better cue for a paid status check than any timer
         $phase = Flight::phase($entry["flight"], $this->now);
-        if ($feed["live"] !== null && Flight::contradicts($feed["live"], $phase, $this->place($duty["origin"]))) {
+        $origin = $this->place($duty["origin"]);
+        $left = $live !== null && Flight::hasLeft($live, $entry["flight"], $origin, $this->now);
+        if ($left) { $entry["seen_off"] = ["registration" => $registration, "time" => $live["time"]]; }
+        if ($left || ($live !== null && Flight::contradicts($live, $phase, $origin))) {
             $this->refreshStatuses([$duty], true);
+            // FlightAware can be minutes behind, or not asked at all if nobody's watching
+            $entry = $this->refine($entry, $duty);
             $phase = Flight::phase($entry["flight"], $this->now);
         }
         if (!in_array($phase, Flight::ACTIVE)) { return; }
@@ -198,6 +206,20 @@ class Tracker
                 $this->log[] = "track filled with " . count($points) . " points";
             });
         }
+        $entry = $this->refine($entry, $duty);
+    }
+
+    /** Corrects FlightAware's version of a flight with what's been seen of the aircraft itself. */
+    private function refine(array $entry, array $duty): array
+    {
+        $entry["flight"] = Flight::withSighting($entry["flight"], $entry["seen_off"] ?? null);
+        $point = end($entry["track"]) ?: null;
+        $to = $this->place($duty["destination"]);
+        if ($point !== null && $this->now - $point[5] <= self::POSITION_STALE && isset($to["lat"])
+            && Flight::phase($entry["flight"], $this->now) === "airborne" && !$entry["flight"]["diverted"]) {
+            $entry["flight"] = Flight::correctArrival($entry["flight"], $point, $to);
+        }
+        return $entry;
     }
 
     /** Details that only need fetching once or twice per flight. */

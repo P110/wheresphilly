@@ -81,6 +81,26 @@ check("aircraft flying in isn't him leaving", Flight::contradicts($at(false, -12
 check("aircraft elsewhere isn't him leaving", Flight::contradicts($at(false, 2000, 45.0), "scheduled", $ssh), false);
 check("touchdown", Flight::contradicts($at(true, 0, 53.3), "airborne", $ssh), true);
 
+// ---- Trusting the live feed over FlightAware
+$called = ["callsign" => "EZY72LD"] + $flight();
+$sighting = function ($callsign, $ground = false) use ($at) { return ["callsign" => $callsign] + $at($ground, 2000, 28.1); };
+check("own callsign in the air means he's left", Flight::hasLeft($sighting("EZY72LD"), $called, $ssh, $t), true);
+check("aircraft leaving on its previous flight isn't him", Flight::hasLeft($sighting("EZY11AB"), $called, $ssh, $t), false);
+check("still on the ground", Flight::hasLeft($sighting("EZY72LD", true), $called, $ssh, $t), false);
+check("no callsign, about the right time", Flight::hasLeft($sighting(null), $called, $ssh, $t), true);
+check("no callsign, far too early", Flight::hasLeft($sighting(null), $called, $ssh, $t - 3600), false);
+$seen = ["registration" => "G-UZLC", "time" => $t + 300];
+check("a sighting puts him in the air", Flight::phase(Flight::withSighting($flight(), $seen), $t + 400), "airborne");
+check("FlightAware's own takeoff time wins", Flight::withSighting($flight($airborne), $seen)["off"]["actual"], $t + 600);
+check("a sighting of a swapped aircraft is ignored", Flight::withSighting($flight(), ["registration" => "G-EZWZ"] + $seen), $flight());
+$near = [-2.85, 51.88, 20000, 400, 0, $t + 21600]; // 87 nm (100 miles) south of Liverpool, when he was due to land
+$corrected = Flight::correctArrival($flight($airborne), $near, $lpl);
+$wait = ($corrected["on"]["estimated"] - $near[5]) / 60;
+check("100 miles out isn't arriving now", [$wait > 18 && $wait < 25, $corrected["in"]["estimated"] > $corrected["on"]["estimated"]], [true, true]);
+$due = [5 => $t + 21600 - 21 * 60] + $near;
+check("a sensible estimate is left alone", Flight::correctArrival($flight($airborne), $due, $lpl), $flight($airborne));
+check("as is one far from landing", Flight::correctArrival($flight($airborne), [34.0, 28.5, 36000, 440, 310, $t + 21000], $lpl), $flight($airborne));
+
 // ---- Logbook
 check("logbook counts only the past", [$roster["logbook"]["sectors"], $roster["logbook"]["airports"], $roster["logbook"]["aircraft"]], [1430, 3, ["G-UZLC" => 1]]);
 

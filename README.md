@@ -17,6 +17,9 @@ is cached and shared, so the number of visitors doesn't change the number of ups
 AeroAPI is the only paid source, and it's only used while someone has the page open. Opening the page
 requests `get_flight_data.php`, which checks his flights there and then if nobody else was watching.
 
+FlightAware can lag, so the live position overrules it: a takeoff counts as soon as it's seen, and an
+arrival estimate that doesn't fit where the aircraft is gets replaced over the last 300 nm.
+
 Most runs fetch nothing: each source has its own schedule. Use `--force` to refresh everything now.
 
 | Source | Used for | Cost |
