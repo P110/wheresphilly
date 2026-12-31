@@ -7,12 +7,14 @@
 const REFRESH_MS = 15000;
 const LIVE_MS = 5000;
 const HEARTBEAT_MS = 30000;
+const CATCH_UP_MS = 3000;       // the longest to hold the map still for fresh positions on coming back
 
 let data = null;
 let live = null;                // the latest full reading from live.php
 let liveTrail = [];
 let received = null;            // the last flight_data.json, to tell when it changes
 let lastLive = 0;
+let liveChecked = 0;            // when the server last looked for the aircraft
 let waking = false;             // the server is looking things up because we've just arrived
 
 const featuredSector = () => data.sectors.find((sector) => sector.key === data.featured) || null;
@@ -78,12 +80,31 @@ async function refreshLive(request = null) {
         if (!latest.registration || latest.registration !== data.live_registration) { return; }
         if (latest.live) { live = latest.live; }
         liveTrail = latest.trail;
+        liveChecked = latest.checked;
         drawLive();
         drawMap();
         lookDown().then(drawLive);
     } catch (error) {
         console.error("Could not refresh the live position:", error);
     }
+}
+
+/** Nothing is fetched in the background, so on coming back get up to date before moving anything. */
+async function catchUp() {
+    wake();
+    if (motion === "held") { return; }
+    holdStill();
+    const giveUp = Date.now() + CATCH_UP_MS;
+    const updates = async () => {
+        await Promise.all([refresh(), refreshLive()]);
+        // While the server is busy with another request, it answers with an older position
+        while (data?.live_registration && now() - liveChecked > 10 && Date.now() < giveUp) {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            await refreshLive();
+        }
+    };
+    await Promise.race([updates(), new Promise((resolve) => setTimeout(resolve, CATCH_UP_MS))]);
+    snapIntoPlace();
 }
 
 /** The newest position from either source. Only live.php's has the full set of instruments. */
@@ -116,7 +137,7 @@ function fullTrail(sector) {
 
 $("view_toggle").addEventListener("click", () => { setFollowing(!following); frameMap(); });
 document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { wake(); refreshLive(); }
+    if (!document.hidden) { catchUp(); }
 });
 setInterval(refresh, REFRESH_MS);
 setInterval(() => refreshLive(), LIVE_MS);

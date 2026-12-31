@@ -18,6 +18,7 @@ let phillyMarker = null;
 let airportMarkers = [];
 let shownPosition = null;       // where the plane is drawn, which eases towards where it is
 let shownHeading = null;        // which way it's drawn pointing, likewise
+let motion = "smooth";          // "held" while catching up after being in the background, then "snap"
 let turn = null;                // the swing to a new heading in progress: {from, by, to, start}
 
 const located = (place) => Boolean(place) && place.lat !== undefined;
@@ -69,7 +70,7 @@ function initialiseMap() {
 
 /** Redraws everything except the plane's moment-to-moment movement. */
 function drawMap() {
-    if (!mapReady) { return; }
+    if (!mapReady || motion === "held") { return; }
     const sector = featuredSector();
     const active = data.active !== null;
     const point = latestPosition();
@@ -162,7 +163,7 @@ function placeMarker(marker, className, position) {
 function frameMap() {
     const sector = featuredSector();
     const point = data.active ? latestPosition() : null;
-    const animation = reducedMotion ? {duration: 0} : {duration: 1500};
+    const animation = reducedMotion || motion === "snap" ? {duration: 0} : {duration: 1500};
     const places = data.active ? [sector.origin, sector.destination].filter(located) : [data.last_seen].filter(located);
     if (point) { places.push(point); }
 
@@ -229,7 +230,7 @@ function keepCentred() {
     const middle = map.project(map.getCenter());
     const drift = map.project(shownPosition).dist(middle);
     // Glide back after a pinch has nudged the map; otherwise just track the plane
-    if (drift > 10 && !reducedMotion) { map.easeTo({center: shownPosition, duration: 300}); }
+    if (drift > 10 && !reducedMotion && motion !== "snap") { map.easeTo({center: shownPosition, duration: 300}); }
     else { map.setCenter(shownPosition); }
 }
 
@@ -251,7 +252,7 @@ function estimatedPosition(point) {
 
 function movePlane() {
     const point = latestPosition();
-    if (!point || !planeMarker) { return; }
+    if (!point || !planeMarker || motion === "held") { return; }
     const target = estimatedPosition(point);
     // Ease small corrections; jump if the plane has really moved
     const jump = !shownPosition || Math.hypot(target[0] - shownPosition[0], target[1] - shownPosition[1]) > 0.3;
@@ -283,6 +284,21 @@ function turnPlane(time) {
     shownHeading = done === 1 ? turn.to : turn.from + turn.by * eased;
     planeMarker.setRotation(shownHeading);
     if (done === 1) { turn = null; }
+}
+
+/** Leaves everything where it is until snapIntoPlace(), rather than animate from out-of-date positions. */
+function holdStill() {
+    motion = "held";
+    turn = null;
+}
+
+/** Redraws it all where it should be by now, as though the page had been running all along. */
+function snapIntoPlace() {
+    motion = "snap";
+    shownPosition = shownHeading = turn = null;
+    drawMap();
+    if (mapReady) { movePlane(); }
+    motion = "smooth";
 }
 
 let lastMove = 0;
