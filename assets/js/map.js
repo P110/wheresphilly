@@ -5,6 +5,8 @@
 const GAP_S = 180;              // longer than this between readings and the trail is dotted
 const GAP_NM = 5;               // same, between the airport and the first reading
 const MAX_GLIDE_S = 120;        // how long to keep the plane moving on its last known heading
+const TURN_MS = 500;            // how long the plane takes to swing round to a new heading
+const FLYING_KTS = 50;          // slower than this it's taxiing, where headings are unreliable
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let map = null;
@@ -15,6 +17,8 @@ let planeMarker = null;
 let phillyMarker = null;
 let airportMarkers = [];
 let shownPosition = null;       // where the plane is drawn, which eases towards where it is
+let shownHeading = null;        // which way it's drawn pointing, likewise
+let turn = null;                // the swing to a new heading in progress: {from, by, to, start}
 
 const located = (place) => Boolean(place) && place.lat !== undefined;
 const lineString = (coordinates, properties = {}) => ({type: "Feature", properties, geometry: {type: "LineString", coordinates}});
@@ -86,10 +90,10 @@ function drawMap() {
         return new mapboxgl.Marker({element, anchor: "top", offset: [0, 8]}).setLngLat([place.lon, place.lat]).addTo(map);
     });
 
-    if (!showPlane) { shownPosition = null; map.getSource("track_tip").setData(collection([])); }
+    if (!showPlane) { shownPosition = shownHeading = turn = null; map.getSource("track_tip").setData(collection([])); }
     planeMarker = placeMarker(planeMarker, "plane_marker", showPlane ? shownPosition ?? [point.lon, point.lat] : null);
     phillyMarker = placeMarker(phillyMarker, "philly_marker", located(resting) ? [resting.lon, resting.lat] : null);
-    if (planeMarker && point.heading != null) { planeMarker.setRotation(point.heading); }
+    if (planeMarker && point.heading != null) { turnTo(point.heading); }
     $("view_toggle").hidden = !showPlane;
     drawRoute();
 
@@ -111,7 +115,7 @@ function drawTrail(trail, sector) {
     trail.slice(1).forEach((point, i) => {
         const previous = trail[i];
         if (point[5] - previous[5] > GAP_S) { gaps.push(lineString(greatCircle(place(previous), place(point)))); }
-        else { tracked.push(lineString([[previous[0], previous[1]], [point[0], point[1]]], {altitude: point[2]})); }
+        else { tracked.push(lineString(curve(previous, point), {altitude: point[2]})); }
     });
     map.getSource("track").setData(collection(tracked));
     map.getSource("gaps").setData(collection(gaps.filter((gap) => gap.geometry.coordinates.length)));
@@ -255,13 +259,35 @@ function movePlane() {
 
     planeMarker.setLngLat(shownPosition);
     const last = fullTrail(featuredSector()).pop();
-    map.getSource("track_tip").setData(last ? lineString([[last[0], last[1]], shownPosition], {altitude: point.altitude}) : collection([]));
+    const tip = [...shownPosition, point.altitude, point.speed, shownHeading];
+    map.getSource("track_tip").setData(last ? lineString(curve(last, tip), {altitude: point.altitude}) : collection([]));
     drawRoute();
     keepCentred();
 }
 
+/** Starts swinging the plane round to a new heading, whichever way is shorter. */
+function turnTo(heading) {
+    if (heading === (turn ? turn.to : shownHeading)) { return; }
+    if (shownHeading === null || reducedMotion) {
+        shownHeading = heading;
+        planeMarker.setRotation(heading);
+        return;
+    }
+    turn = {from: shownHeading, by: angleBetween(shownHeading, heading), to: heading, start: performance.now()};
+}
+
+function turnPlane(time) {
+    if (!turn || !planeMarker) { return; }
+    const done = Math.min(1, Math.max(0, time - turn.start) / TURN_MS);
+    const eased = done * done * (3 - 2 * done);
+    shownHeading = done === 1 ? turn.to : turn.from + turn.by * eased;
+    planeMarker.setRotation(shownHeading);
+    if (done === 1) { turn = null; }
+}
+
 let lastMove = 0;
 function glide(time) {
+    turnPlane(time); // every frame, as a quick turn would look jerky at ten a second
     // Ten steps a second is smooth at these speeds without keeping phones busy
     if (data && time - lastMove > (reducedMotion ? 5000 : 100)) {
         lastMove = time;
@@ -291,6 +317,45 @@ async function lookDown() {
     } catch (error) {
         overhead = null;
     }
+}
+
+/** Degrees to turn from one heading to another the short way round: negative is left. */
+const angleBetween = (from, to) => ((to - from) % 360 + 540) % 360 - 180;
+
+/**
+ * The path between two trail points, bent to match the way he was heading at each. It's the arc of a
+ * steady turn, which is how airliners fly them.
+ */
+function curve(from, to) {
+    const ends = [[from[0], from[1]], [to[0], to[1]]];
+    const squash = Math.cos((from[1] + to[1]) / 2 * Math.PI / 180); // a degree of longitude against one of latitude
+    const across = (to[0] - from[0]) * squash, up = to[1] - from[1];
+    const length = Math.hypot(across, up);
+    if (length === 0 || Math.min(from[3], to[3]) < FLYING_KTS) { return ends; }
+
+    // How far each heading is off the straight line. A wild one is a bad reading, so go straight there.
+    const straight = Math.atan2(across, up) * 180 / Math.PI;
+    const [leaving, arriving] = [from[4], to[4]].map((heading) => {
+        const off = heading == null ? 0 : angleBetween(straight, heading);
+        return Math.abs(off) > 120 ? 0 : off;
+    });
+    const steps = Math.min(30, Math.ceil((Math.abs(leaving) + Math.abs(arriving)) / 5));
+    if (steps < 2) { return ends; }
+
+    // A cubic Bezier whose handles are the length that best fits a circle through this much of a turn
+    const bend = Math.min(180, Math.abs(arriving - leaving)) * Math.PI / 180;
+    const handle = length / (3 * Math.cos(bend / 4) ** 2);
+    const reach = (off) => {
+        const angle = (straight + off) * Math.PI / 180;
+        return [handle * Math.sin(angle) / squash, handle * Math.cos(angle)];
+    };
+    const out = reach(leaving), into = reach(arriving);
+    const controls = [ends[0], ends[0].map((v, axis) => v + out[axis]), ends[1].map((v, axis) => v - into[axis]), ends[1]];
+    return Array.from({length: steps + 1}, (_, i) => {
+        const t = i / steps, u = 1 - t;
+        const weights = [u ** 3, 3 * u * u * t, 3 * u * t * t, t ** 3];
+        return [0, 1].map((axis) => weights.reduce((sum, weight, n) => sum + weight * controls[n][axis], 0));
+    });
 }
 
 /** Points along the shortest path between two airports, for the dashed line. */
