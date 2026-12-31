@@ -179,8 +179,12 @@ class Tracker
         $phase = Flight::phase($entry["flight"], $this->now);
         $origin = $this->place($duty["origin"]);
         $left = $live !== null && Flight::hasLeft($live, $entry["flight"], $origin, $this->now);
-        if ($left) { $entry["seen_off"] = ["registration" => $registration, "time" => $live["time"]]; }
-        if ($left || ($live !== null && Flight::contradicts($live, $phase, $origin))) {
+        $landed = $live !== null && Flight::hasLanded($live, $entry["flight"], $this->now);
+        if ($left || $landed) {
+            if (($entry["seen"]["registration"] ?? null) !== $registration) { $entry["seen"] = ["registration" => $registration]; }
+            $entry["seen"][$left ? "off" : "on"] = $live["time"];
+        }
+        if ($left || $landed || ($live !== null && Flight::contradicts($live, $phase, $origin))) {
             $this->refreshStatuses([$duty], true);
             // FlightAware can be minutes behind, or not asked at all if nobody's watching
             $entry = $this->refine($entry, $duty);
@@ -212,7 +216,7 @@ class Tracker
     /** Corrects FlightAware's version of a flight with what's been seen of the aircraft itself. */
     private function refine(array $entry, array $duty): array
     {
-        $entry["flight"] = Flight::withSighting($entry["flight"], $entry["seen_off"] ?? null);
+        $entry["flight"] = Flight::withSighting($entry["flight"], $entry["seen"] ?? null);
         $point = end($entry["track"]) ?: null;
         $to = $this->place($duty["destination"]);
         if ($point !== null && $this->now - $point[5] <= self::POSITION_STALE && isset($to["lat"])
@@ -353,7 +357,7 @@ class Tracker
     private function sector(array $duty): array
     {
         $entry = $this->state["sectors"][$duty["key"]] ?? [];
-        $flight = $entry["flight"] ?? null;
+        $flight = isset($entry["flight"]) ? Flight::withoutPassed($entry["flight"], $this->now) : null;
         $phase = Flight::phase($flight, $this->now);
         $active = in_array($phase, Flight::ACTIVE);
         $origin = $this->place($duty["origin"]);

@@ -89,7 +89,7 @@ check("aircraft leaving on its previous flight isn't him", Flight::hasLeft($sigh
 check("still on the ground", Flight::hasLeft($sighting("EZY72LD", true), $called, $ssh, $t), false);
 check("no callsign, about the right time", Flight::hasLeft($sighting(null), $called, $ssh, $t), true);
 check("no callsign, far too early", Flight::hasLeft($sighting(null), $called, $ssh, $t - 3600), false);
-$seen = ["registration" => "G-UZLC", "time" => $t + 300];
+$seen = ["registration" => "G-UZLC", "off" => $t + 300];
 check("a sighting puts him in the air", Flight::phase(Flight::withSighting($flight(), $seen), $t + 400), "airborne");
 check("FlightAware's own takeoff time wins", Flight::withSighting($flight($airborne), $seen)["off"]["actual"], $t + 600);
 check("a sighting of a swapped aircraft is ignored", Flight::withSighting($flight(), ["registration" => "G-EZWZ"] + $seen), $flight());
@@ -98,6 +98,16 @@ $corrected = Flight::correctArrival($flight($airborne), $near, $lpl);
 $wait = ($corrected["on"]["estimated"] - $near[5]) / 60;
 check("100 miles out isn't arriving now", [$wait > 18 && $wait < 25, $corrected["in"]["estimated"] > $corrected["on"]["estimated"]], [true, true]);
 $due = [5 => $t + 21600 - 21 * 60] + $near;
+$final = [-2.7868, 53.3365, 1125, 125, 266, $t + 21600]; // Liverpool, 31 December 2026: two miles out, a minute from landing
+$down = Flight::correctArrival($flight($airborne), $final, ["lat" => 53.3349, "lon" => -2.8496])["on"]["estimated"] - $final[5];
+check("two miles out is about a minute", $down > 40 && $down < 90, true);
+$touchdown = ["time" => $t + 21660] + $at(true, 0, 53.3);
+check("seen on the ground, so he's landed", Flight::hasLanded($touchdown, $flight($airborne), $t + 21700), true);
+check("a stray ground reading at takeoff isn't a landing", Flight::hasLanded(["time" => $t + 700] + $touchdown, $flight($airborne), $t + 700), false);
+check("landing seen before FlightAware says so", Flight::phase(Flight::withSighting($flight($airborne), ["on" => $t + 21660] + $seen), $t + 21700), "landed");
+$late = Flight::withoutPassed($flight($airborne), $t + 23000);
+check("still flying, so landing isn't in the past", [$late["on"]["estimated"] >= $t + 23000, $late["in"]["estimated"] > $late["on"]["estimated"]], [true, true]);
+check("what has happened keeps its time", $late["off"]["actual"], $t + 600);
 check("a sensible estimate is left alone", Flight::correctArrival($flight($airborne), $due, $lpl), $flight($airborne));
 check("as is one far from landing", Flight::correctArrival($flight($airborne), [34.0, 28.5, 36000, 440, 310, $t + 21000], $lpl), $flight($airborne));
 

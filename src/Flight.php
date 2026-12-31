@@ -91,12 +91,37 @@ class Flight
         return $now >= self::departure($flight) - 15 * 60 && self::contradicts($live, $phase, $from);
     }
 
-    /** Fills in a takeoff seen on the live feed until FlightAware reports its own. */
+    /** Whether the live feed shows him down. Not just after takeoff, when a stray reading is likelier. */
+    public static function hasLanded(array $live, array $flight, int $now): bool
+    {
+        return $live["ground"] && self::phase($flight, $now) === "airborne" && $live["time"] > $flight["off"]["actual"] + 10 * 60;
+    }
+
+    /**
+     * Fills in a takeoff or landing seen on the live feed until FlightAware reports its own.
+     * @param ?array $seen the registration, and when it was seen "off" and "on" the ground
+     */
     public static function withSighting(?array $flight, ?array $seen): ?array
     {
-        if (!$flight || !$seen || $flight["off"]["actual"] || $flight["registration"] !== $seen["registration"]) { return $flight; }
-        $flight["off"]["actual"] = $seen["time"];
-        $flight["sighted"] = true;
+        if (!$flight || !$seen || $flight["registration"] !== $seen["registration"]) { return $flight; }
+        foreach (["off", "on"] as $event) {
+            if ($flight[$event]["actual"] || empty($seen[$event])) { continue; }
+            $flight[$event]["actual"] = $seen[$event];
+            $flight["sighted"] = true;
+        }
+        return $flight;
+    }
+
+    /** Moves on any estimate that has passed without happening: he can't be about to land a minute ago. */
+    public static function withoutPassed(array $flight, int $now): array
+    {
+        if (!in_array(self::phase($flight, $now), self::ACTIVE)) { return $flight; }
+        $earliest = (int) ceil($now / 60) * 60;
+        foreach (["off", "on", "in"] as $event) {
+            if ($flight[$event]["actual"] || !$flight[$event]["estimated"]) { continue; }
+            $flight[$event]["estimated"] = max($flight[$event]["estimated"], $earliest);
+            if ($event === "on") { $earliest = $flight["on"]["estimated"] + 3 * 60; } // the least it takes to reach the gate
+        }
         return $flight;
     }
 
@@ -112,12 +137,16 @@ class Flight
 
         // The last 100 nm average about 270 kts with the descent and approach, plus a little for the turns
         $seconds = 120 + 3600 * (min($left, 100) / 270 + max(0, $left - 100) / max(350, $point[3]));
+        // Lined up with the airport and close in, there's only the final approach to go
+        $bearing = rad2deg(atan2(($to["lon"] - $point[0]) * cos(deg2rad($to["lat"])), $to["lat"] - $point[1]));
+        $linedUp = $point[4] !== null && cos(deg2rad($bearing - $point[4])) > cos(deg2rad(30));
+        if ($left < 15 && $linedUp) { $seconds = 3600 * $left / min(160, max(100, $point[3])); }
         $expected = (int) round($point[5] + $seconds);
 
         $on = $flight["on"]["estimated"];
         $in = $flight["in"]["estimated"];
         $taxi = $on && $in ? min(15 * 60, max(3 * 60, $in - $on)) : 5 * 60;
-        $wrong = !$on || abs($on - $expected) > 3 * 60 + 0.1 * $seconds;
+        $wrong = !$on || abs($on - $expected) > 30 + 0.1 * $seconds;
         if ($wrong) { $on = $flight["on"]["estimated"] = $expected; }
         if ($wrong || !$in || $in < $on + 60) { $flight["in"]["estimated"] = $on + $taxi; }
         return $flight;
