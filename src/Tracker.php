@@ -180,10 +180,8 @@ class Tracker
         $origin = $this->place($duty["origin"]);
         $left = $live !== null && Flight::hasLeft($live, $entry["flight"], $origin, $this->now);
         $landed = $live !== null && Flight::hasLanded($live, $entry["flight"], $this->now);
-        if ($left || $landed) {
-            if (($entry["seen"]["registration"] ?? null) !== $registration) { $entry["seen"] = ["registration" => $registration]; }
-            $entry["seen"][$left ? "off" : "on"] = $live["time"];
-        }
+        if (($entry["seen"]["registration"] ?? null) !== $registration) { $entry["seen"] = ["registration" => $registration]; }
+        if ($left || $landed) { $entry["seen"][$left ? "off" : "on"] = $live["time"]; }
         if ($left || $landed || ($live !== null && Flight::contradicts($live, $phase, $origin))) {
             $this->refreshStatuses([$duty], true);
             // FlightAware can be minutes behind, or not asked at all if nobody's watching
@@ -196,6 +194,8 @@ class Tracker
         $start = $entry["flight"]["out"]["actual"] ?? $entry["flight"]["off"]["actual"] ?? $this->now;
         $trail = array_filter($feed["trail"], function ($point) use ($start) { return $point[5] >= $start; });
         $entry["track"] = self::merge($entry["track"], $trail);
+        $parked = Flight::parkedSince($entry["track"], $entry["flight"], $this->now);
+        if ($parked) { $entry["seen"]["in"] = $parked; }
 
         // Fill the start of the trail, and any stretch where adsb.lol has no receivers, from AeroAPI
         $last = end($entry["track"]) ?: null;

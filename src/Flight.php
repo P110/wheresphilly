@@ -98,13 +98,30 @@ class Flight
     }
 
     /**
-     * Fills in a takeoff or landing seen on the live feed until FlightAware reports its own.
-     * @param ?array $seen the registration, and when it was seen "off" and "on" the ground
+     * When he stopped at the gate, or null if he hasn't. Crews switch the transponder off there, so
+     * stopping and going quiet means parked. Still transmitting could just be a queue on the
+     * taxiway, so that takes longer to be sure of.
+     */
+    public static function parkedSince(array $track, array $flight, int $now): ?int
+    {
+        if (self::phase($flight, $now) !== "landed") { return null; }
+        $since = $last = null;
+        foreach ($track as $point) {
+            if ($point[5] <= $flight["on"]["actual"]) { continue; }
+            $since = $point[2] === 0 && $point[3] <= 1 ? $since ?? $point[5] : null;
+            $last = $point[5];
+        }
+        return $since !== null && ($now - $last >= 2 * 60 || $now - $since >= 5 * 60) ? $since : null;
+    }
+
+    /**
+     * Fills in what's been seen on the live feed until FlightAware reports its own times.
+     * @param ?array $seen the registration, and when it was seen "off" the ground, "on" it and "in" at the gate
      */
     public static function withSighting(?array $flight, ?array $seen): ?array
     {
         if (!$flight || !$seen || $flight["registration"] !== $seen["registration"]) { return $flight; }
-        foreach (["off", "on"] as $event) {
+        foreach (["off", "on", "in"] as $event) {
             if ($flight[$event]["actual"] || empty($seen[$event])) { continue; }
             $flight[$event]["actual"] = $seen[$event];
             $flight["sighted"] = true;
